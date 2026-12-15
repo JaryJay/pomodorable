@@ -96,6 +96,9 @@ struct TimerState {
     remaining_ms: i64,
     config: TimerConfig,
     current_task: Option<CurrentTask>,
+    /// During a break: the task of the pomodoro before it.
+    #[serde(default)]
+    break_from: Option<CurrentTask>,
 }
 
 impl TimerState {
@@ -107,6 +110,7 @@ impl TimerState {
             remaining_ms: config.duration_ms(Phase::Pomodoro),
             config,
             current_task: None,
+            break_from: None,
         }
     }
 
@@ -136,6 +140,13 @@ impl TimerState {
 
     /// Switches to `phase` with a full duration, keeping the running/paused state.
     fn enter_phase(&mut self, phase: Phase, run: bool, now: DateTime<Utc>) {
+        match (self.phase, phase) {
+            (Phase::Pomodoro, Phase::ShortBreak | Phase::LongBreak) => {
+                self.break_from = self.current_task.clone();
+            }
+            (_, Phase::Pomodoro) => self.break_from = None,
+            _ => {} // switching between breaks keeps what you're on a break from
+        }
         self.phase = phase;
         self.remaining_ms = self.config.duration_ms(phase);
         self.ends_at = run.then(|| now + chrono::Duration::milliseconds(self.remaining_ms));
@@ -189,19 +200,16 @@ impl TimerState {
         let ends_at_ms = Some(self.ends_at?.timestamp_millis()); // nothing while paused
         Some(match self.phase {
             Phase::Pomodoro => crate::discord::Presence {
-                details: match &self.current_task {
-                    Some(task) => format!("Focusing on “{}”", task.name),
-                    None => "Focusing".into(),
-                },
+                details: with_task("Focusing", "on", self.current_task.as_ref()),
                 state: format!("Pomodoro #{}", self.pomodoro_number),
                 ends_at_ms,
             },
             Phase::ShortBreak | Phase::LongBreak => crate::discord::Presence {
-                details: if self.phase == Phase::LongBreak {
-                    "On a long break".into()
-                } else {
-                    "On a short break".into()
-                },
+                details: with_task(
+                    if self.phase == Phase::LongBreak { "On a long break" } else { "On a short break" },
+                    "from",
+                    self.break_from.as_ref(),
+                ),
                 state: format!("After pomodoro #{}", self.pomodoro_number),
                 ends_at_ms,
             },
@@ -363,6 +371,12 @@ impl TimerStateHandle<'_> {
         self.state.configure(config, self.now);
     }
     pub fn set_current_task(&mut self, task: Option<CurrentTask>) {
+        // Keep the break's task name current if it's renamed during the break.
+        if let (Some(from), Some(task)) = (&mut self.state.break_from, &task) {
+            if from.id == task.id {
+                from.name = task.name.clone();
+            }
+        }
         self.state.current_task = task;
     }
 }
@@ -424,6 +438,23 @@ pub fn complete_phase(app: &AppHandle, finished: bool) {
 }
 
 /// Shows a notification with the configured sound ("none" for silence).
+/// Discord's limit for a line of a status, in characters.
+const DISCORD_LINE_MAX: usize = 128;
+
+/// "Focusing" + "on" + task → "Focusing on “task”", shortening long names to fit Discord.
+fn with_task(text: &str, preposition: &str, task: Option<&CurrentTask>) -> String {
+    let Some(task) = task else {
+        return text.to_string();
+    };
+    let room = DISCORD_LINE_MAX - text.chars().count() - preposition.chars().count() - 4; // spaces, quotes
+    let name: String = if task.name.chars().count() > room {
+        task.name.chars().take(room - 1).collect::<String>() + "…"
+    } else {
+        task.name.clone()
+    };
+    format!("{text} {preposition} “{name}”")
+}
+
 fn notify(app: &AppHandle, title: &str, body: &str, sound: &str) {
     let mut builder = app.notification().builder().title(title).body(body);
     // On macOS the app plays the sound itself, so it works even when notifications
@@ -631,6 +662,37 @@ mod tests {
 
         t.pause(at(60));
         assert_eq!(t.discord_presence(), None, "nothing while paused");
+    }
+
+    #[test]
+    fn discord_shows_what_a_break_is_from() {
+        let mut t = timer();
+        t.config.discord_presence = true;
+        let report = CurrentTask { id: 1, name: "Write report".into() };
+        t.current_task = Some(report.clone());
+        t.enter_phase(Phase::ShortBreak, true, at(0));
+        // Completing the task during the break moves the next one to the top.
+        t.current_task = Some(CurrentTask { id: 2, name: "Email".into() });
+        assert_eq!(t.discord_presence().unwrap().details, "On a short break from “Write report”");
+
+        t.enter_phase(Phase::LongBreak, true, at(1));
+        assert_eq!(t.discord_presence().unwrap().details, "On a long break from “Write report”");
+
+        t.enter_phase(Phase::Pomodoro, true, at(2));
+        assert_eq!(t.discord_presence().unwrap().details, "Focusing on “Email”");
+        t.current_task = None;
+        t.enter_phase(Phase::ShortBreak, true, at(3));
+        assert_eq!(t.discord_presence().unwrap().details, "On a short break");
+    }
+
+    #[test]
+    fn long_task_names_fit_in_discord() {
+        let task = CurrentTask { id: 1, name: "é".repeat(300) };
+        let line = with_task("On a short break", "from", Some(&task));
+        assert_eq!(line.chars().count(), DISCORD_LINE_MAX);
+        assert!(line.ends_with("…”"));
+        let short = CurrentTask { id: 1, name: "x".repeat(10) };
+        assert_eq!(with_task("Focusing", "on", Some(&short)), format!("Focusing on “{}”", "x".repeat(10)));
     }
 
     #[test]
