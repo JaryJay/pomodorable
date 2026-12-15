@@ -81,7 +81,7 @@
                     tasks.push({
                         id: Date.now() + i,
                         name: change.name,
-                        description: "",
+                        description: change.notes,
                         estimatedPomodoros: estimateFromRemaining(change.start, change.end),
                         completedPomodoros: 0,
                         done: false,

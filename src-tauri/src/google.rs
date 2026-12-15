@@ -71,6 +71,7 @@ struct ApiEvent {
     id: String,
     status: Option<String>,
     summary: Option<String>,
+    description: Option<String>,
     start: Option<ApiEventTime>,
     end: Option<ApiEventTime>,
     #[serde(rename = "htmlLink")]
@@ -97,6 +98,8 @@ struct ApiAttendee {
 pub struct CalendarEvent {
     pub id: String,
     pub summary: String,
+    /// The event's description as plain text ("" if none).
+    pub notes: String,
     pub start: DateTime<Utc>,
     pub end: DateTime<Utc>,
     /// The event's page in Google Calendar.
@@ -428,6 +431,11 @@ pub async fn current_and_upcoming_events(
             is_current_or_upcoming(start, end, from, to).then(|| CalendarEvent {
                 id: e.id,
                 summary: e.summary.unwrap_or_else(|| "(No title)".into()),
+                notes: e
+                    .description
+                    .as_deref()
+                    .map(crate::rich_text::description_to_notes)
+                    .unwrap_or_default(),
                 start,
                 end,
                 url: e.html_link,

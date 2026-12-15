@@ -19,7 +19,7 @@ export interface Task {
 
 /** A change queued by the Rust side from Google Calendar (calendar -> app only). */
 export type CalendarChange =
-	| { kind: "created", eventId: string, name: string, start: string, end: string, url: string | null }
+	| { kind: "created", eventId: string, name: string, notes: string, start: string, end: string, url: string | null }
 	| { kind: "renamed", eventId: string, name: string }
 	| { kind: "deleted", eventId: string };
 

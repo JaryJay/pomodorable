@@ -30,6 +30,8 @@ pub enum CalendarChange {
     Created {
         event_id: String,
         name: String,
+        /// The event's description as plain text, for the task's notes.
+        notes: String,
         start: DateTime<Utc>,
         end: DateTime<Utc>,
         url: Option<String>,
@@ -141,6 +143,7 @@ fn create_tasks_for_events(
         new_tasks.push(CalendarChange::Created {
             event_id: event.id,
             name: event.summary,
+            notes: event.notes,
             start: event.start,
             end: event.end,
             url: event.url,

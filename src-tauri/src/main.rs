@@ -16,6 +16,7 @@ mod calendar_watch;
 mod discord;
 mod google;
 mod history;
+mod rich_text;
 mod timer;
 mod updates;
 
