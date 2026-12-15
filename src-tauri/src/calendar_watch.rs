@@ -32,6 +32,7 @@ pub enum CalendarChange {
         name: String,
         start: DateTime<Utc>,
         end: DateTime<Utc>,
+        url: Option<String>,
     },
     /// A linked event was renamed in Google Calendar.
     Renamed { event_id: String, name: String },
@@ -146,6 +147,7 @@ fn create_tasks_for_upcoming(
             name: event.summary,
             start: event.start,
             end: event.end,
+            url: event.url,
         });
     }
 

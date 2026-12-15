@@ -1,21 +1,21 @@
 <script lang="ts">
+	import { invoke } from "@tauri-apps/api/core";
 	import type { Task } from "./tasks";
-	import Button from "./Button.svelte";
 	import MaterialSymbolsDragIndicator from "~icons/material-symbols/drag-indicator";
 	import MaterialSymbolsCheckCircleRounded from "~icons/material-symbols/check-circle-rounded";
-	import MaterialSymbolsMoreVert from "~icons/material-symbols/more-vert";
 	import MaterialSymbolsEventOutline from "~icons/material-symbols/event-outline";
-	import TextButton from "./TextButton.svelte";
-	import EstimateInput from "./EstimateInput.svelte";
+	import MaterialSymbolsDeleteOutline from "~icons/material-symbols/delete-outline";
+	import MaterialSymbolsAddRounded from "~icons/material-symbols/add-rounded";
+	import MaterialSymbolsRemoveRounded from "~icons/material-symbols/remove-rounded";
+	import MaterialSymbolsTimerOutline from "~icons/material-symbols/timer-outline";
 
 	let {
 		task = $bindable(),
 		selected,
-		opened = false,
 		dragged = false,
-		onopen,
-		onclose,
-		oncomplete,
+		onselect,
+		onupdate,
+		onchange,
 		ondelete,
 		ondragstart,
 		ondragend,
@@ -23,31 +23,24 @@
 	}: {
 		task: Task;
 		selected: boolean;
-		opened?: boolean;
 		dragged?: boolean;
-		onopen?: () => void;
-		onclose?: () => void;
-		oncomplete?: () => void;
+		/** The user clicked or focused the card. */
+		onselect?: () => void;
+		/** The user edited the task (undoable). The parent applies the patch. */
+		onupdate?: (patch: Partial<Task>) => void;
+		/** The task was changed in place and should be saved (not undoable). */
+		onchange?: () => void;
 		ondelete?: () => void;
 		ondragstart?: (event: DragEvent) => void;
 		ondragend?: (event: DragEvent) => void;
 		ondragover?: (event: DragEvent) => void;
 	} = $props();
 
-	const copyTask = (t: Task): Task => JSON.parse(JSON.stringify(t));
-
-	// svelte-ignore state_referenced_locally
-	let editTaskCopy: Task = $state(copyTask(task));
-
-	let nameInput: HTMLInputElement | undefined = $state();
 	let card: HTMLDivElement;
 
 	function onDragStart(event: DragEvent) {
 		const rect = card.getBoundingClientRect();
-		const dx = event.clientX - rect.x;
-		const dy = event.clientY - rect.y;
-		event.dataTransfer?.setDragImage(card, dx, dy);
-
+		event.dataTransfer?.setDragImage(card, event.clientX - rect.x, event.clientY - rect.y);
 		ondragstart?.(event);
 	}
 
@@ -56,133 +49,140 @@
 		ondragover?.(event);
 	}
 
-	function onOpen() {
-		onopen?.();
-		setTimeout(() => nameInput?.focus());
-	}
-
-	function onKeyDown(event: KeyboardEvent) {
-		if (event.key == "Enter") {
-			onSave();
-		} else if (event.key == "Escape") {
-			onCancel();
+	function commitName(input: HTMLInputElement) {
+		const name = input.value.trim();
+		if (!name) {
+			input.value = task.name;
+		} else if (name !== task.name) {
+			onupdate?.({ name });
 		}
 	}
 
-	function onComplete() {
-		task.done = !task.done;
-		oncomplete?.();
+	function onNameKeyDown(event: KeyboardEvent & { currentTarget: HTMLInputElement }) {
+		if (event.key === "Enter") {
+			event.currentTarget.blur(); // commits via onblur
+		} else if (event.key === "Escape") {
+			event.currentTarget.value = task.name;
+			event.currentTarget.blur();
+		}
 	}
 
-	function onCancel() {
-		onclose?.();
-		editTaskCopy = copyTask(task);
+	async function openCalendarEvent() {
+		try {
+			const url = await invoke<string | null>("open_calendar_event", {
+				eventId: task.calendarEventId,
+				url: task.calendarEventUrl ?? null,
+			});
+			// Remember links looked up for tasks created before links were stored.
+			if (url && url !== task.calendarEventUrl) {
+				task.calendarEventUrl = url;
+				onchange?.();
+			}
+		} catch (error) {
+			console.error(error);
+		}
 	}
 
-	function onSave() {
-		onclose?.();
-		task = editTaskCopy;
-		editTaskCopy = copyTask(task);
-	}
+	const toggleDone = () => onupdate?.({ done: !task.done });
+	const setEstimate = (estimate: number | null) => onupdate?.({ estimatedPomodoros: estimate });
+
+	const increment = () => setEstimate((task.estimatedPomodoros ?? 0) + 1);
+	const decrement = () => {
+		const e = task.estimatedPomodoros;
+		setEstimate(e && e > 1 ? e - 1 : null);
+	};
+
+	const iconButton =
+		"rounded-full p-0.5 text-white/60 hover:text-white hover:bg-white/15 transition-all";
+	const revealOnHover = "opacity-0 group-hover:opacity-100 focus-visible:opacity-100";
 </script>
 
+<!-- Clicking or focusing anywhere on the card selects it; keyboard users get there via focus. -->
+<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
 <div
 	bind:this={card}
-	class="transition-all glass-morphism"
+	role="listitem"
+	class="group flex items-center gap-2 p-3 pl-1 rounded-md bg-indigo-300/40 border border-indigo-200/40 bg-clip-padding backdrop-blur-[2px] shadow-lg transition-all {selected
+		? 'border-l-4 border-l-white'
+		: ''}"
 	class:opacity-30={dragged}
+	onclick={onselect}
+	onfocusin={onselect}
 	ondragover={onDragOver}
-	role="banner"
 >
-	{#if opened}
-		<div class="flex flex-col space-y-2 items-start">
-			<div class="w-full flex flex-col items-start p-4 space-y-2">
-				<input
-					bind:value={editTaskCopy.name}
-					bind:this={nameInput}
-					onkeydown={onKeyDown}
-					placeholder="Task name"
-					class="w-full p-4 bg-transparent placeholder:text-white/25 border-none outline-hidden text-lg"
-				/>
-				<EstimateInput bind:value={editTaskCopy.estimatedPomodoros} onkeydown={onKeyDown} />
-			</div>
-			<div
-				class="w-full space-x-2 bg-indigo-600/20 p-4 flex justify-between"
-			>
-				<TextButton
-					onclick={ondelete}
-					class="text-white/70 hover:text-white"
-					>Delete</TextButton
-				>
-				<div class="space-x-2">
-					<TextButton
-						onclick={onCancel}
-						class="text-white/70 hover:text-white"
-						>Cancel</TextButton
-					>
-					<Button onclick={onSave}>Save</Button>
-				</div>
-			</div>
-		</div>
-	{:else}
-		<div
-			class:border-black={selected}
-			class:border-l-8={selected}
-			class="flex p-4 pl-1 space-x-2 justify-between bg-indigo-300/40 rounded-md bg-clip-padding backdrop-blur-[2px] border-indigo-200/40 shadow-lg"
+	<div
+		class="cursor-move self-stretch flex items-center"
+		draggable="true"
+		role="img"
+		aria-label="Drag to reorder"
+		ondragstart={onDragStart}
+		ondragend={(event) => ondragend?.(event)}
+	>
+		<MaterialSymbolsDragIndicator class="text-lg opacity-60 hover:opacity-100 transition-all" />
+	</div>
+
+	<button onclick={toggleDone} aria-label={task.done ? "Mark as not done" : "Mark as done"} class="shrink-0">
+		<MaterialSymbolsCheckCircleRounded
+			class="text-2xl hover:scale-110 transition-all {task.done
+				? 'text-white hover:text-white/95'
+				: 'text-white/25 hover:text-white/50'}"
+		/>
+	</button>
+
+	<input
+		value={task.name}
+		onblur={(event) => commitName(event.currentTarget)}
+		onkeydown={onNameKeyDown}
+		aria-label="Task name"
+		class="min-w-0 grow bg-transparent outline-hidden rounded-xs px-1 -mx-1 cursor-text focus:bg-black/15 {task.done
+			? 'line-through text-white/50'
+			: ''}"
+	/>
+
+	{#if task.calendarEventId}
+		<button
+			onclick={openCalendarEvent}
+			title="Synced with Google Calendar — open event"
+			aria-label="Open event in Google Calendar"
+			class="inline-flex shrink-0 rounded-full p-0.5 text-white/60 hover:text-white hover:bg-white/15 transition-all"
 		>
-			<div class="flex space-x-2 grow">
-				<div
-					class="cursor-move h-full"
-					draggable="true"
-					role="img"
-					ondragstart={onDragStart}
-					ondragend={(event) => ondragend?.(event)}
-				>
-					<MaterialSymbolsDragIndicator
-						class="text-lg opacity-80 hover:opacity-100 transition-all"
-					/>
-				</div>
-
-				<button onclick={onComplete}>
-					<MaterialSymbolsCheckCircleRounded
-						class="text-6 hover:scale-120 transition-all {task.done
-							? 'text-white hover:text-white/95'
-							: 'text-white/25 hover:text-white/50'}"
-					/>
-				</button>
-
-				<button class="w-full text-left cursor-text" onclick={onOpen}>
-					<p class="flex items-center gap-1.5">
-						<span>{task.name}</span>
-						{#if task.calendarEventId}
-							<span title="Synced with Google Calendar" class="inline-flex shrink-0">
-								<MaterialSymbolsEventOutline
-									class="text-base text-white/60"
-									aria-label="Synced with Google Calendar"
-								/>
-							</span>
-						{/if}
-					</p>
-				</button>
-			</div>
-			<div class="flex space-x-2 align-middle">
-				<p
-					title={task.estimatedPomodoros
-						? `${task.completedPomodoros} of ${task.estimatedPomodoros} estimated pomodoros done`
-						: `${task.completedPomodoros} pomodoros done`}
-				>
-					{#if task.estimatedPomodoros}
-						{task.completedPomodoros} / {task.estimatedPomodoros}
-					{:else}
-						{task.completedPomodoros} 🍅
-					{/if}
-				</p>
-				<button
-					onclick={onOpen}
-					class="hover:bg-indigo-300/40 rounded-full transition-all"
-				>
-					<MaterialSymbolsMoreVert class="text-6" />
-				</button>
-			</div>
-		</div>
+			<MaterialSymbolsEventOutline class="text-base" />
+		</button>
 	{/if}
+
+	<div class="flex items-center gap-0.5 shrink-0">
+		<button onclick={decrement} aria-label="Decrease estimate" title="Decrease estimate" class="{iconButton} {revealOnHover}">
+			<MaterialSymbolsRemoveRounded class="text-base" />
+		</button>
+		<span
+			class="min-w-12 text-center tabular-nums"
+			title={task.estimatedPomodoros
+				? `${task.completedPomodoros} of ${task.estimatedPomodoros} estimated pomodoros done`
+				: `${task.completedPomodoros} pomodoros done`}
+		>
+			{#if task.estimatedPomodoros}
+				{task.completedPomodoros} / {task.estimatedPomodoros}
+			{:else}
+				<span class="inline-flex items-center gap-0.5">
+					{task.completedPomodoros}
+					<MaterialSymbolsTimerOutline class="text-sm text-white/60" aria-hidden="true" />
+				</span>
+			{/if}
+		</span>
+		<button onclick={increment} aria-label="Increase estimate" title="Increase estimate" class="{iconButton} {revealOnHover}">
+			<MaterialSymbolsAddRounded class="text-base" />
+		</button>
+	</div>
+
+	<button
+		onclick={(event) => {
+			event.stopPropagation(); // don't select a task that's being deleted
+			ondelete?.();
+		}}
+		aria-label="Delete task"
+		title="Delete task"
+		class="{iconButton} {revealOnHover} shrink-0"
+	>
+		<MaterialSymbolsDeleteOutline class="text-lg" />
+	</button>
 </div>

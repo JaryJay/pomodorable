@@ -13,10 +13,12 @@ export interface Task {
 	 * only renames the task if the task's name still matches this.
 	 */
 	calendarEventName?: string,
+	/** Link to the event in Google Calendar. */
+	calendarEventUrl?: string,
 }
 
 /** A change queued by the Rust side from Google Calendar (calendar -> app only). */
 export type CalendarChange =
-	| { kind: "created", eventId: string, name: string, start: string, end: string }
+	| { kind: "created", eventId: string, name: string, start: string, end: string, url: string | null }
 	| { kind: "renamed", eventId: string, name: string }
 	| { kind: "deleted", eventId: string };

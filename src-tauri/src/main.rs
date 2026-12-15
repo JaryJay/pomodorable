@@ -49,6 +49,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             google_connect,
             google_disconnect,
             take_calendar_changes,
+            open_calendar_event,
             set_linked_calendar_events
         ])
         .setup(|app| {
@@ -201,6 +202,41 @@ fn take_calendar_changes(
     queue: tauri::State<'_, calendar_watch::CalendarQueue>,
 ) -> Vec<calendar_watch::CalendarChange> {
     queue.take()
+}
+
+/// Opens a calendar event in Google Calendar and returns the link it opened.
+/// Without a stored link, the event is looked up by ID. Only Google Calendar URLs
+/// are opened; if the event can't be found, Google Calendar itself opens.
+#[tauri::command]
+async fn open_calendar_event(
+    app_handle: AppHandle,
+    event_id: String,
+    url: Option<String>,
+) -> Result<Option<String>, String> {
+    use tauri_plugin_opener::OpenerExt;
+    const FALLBACK: &str = "https://calendar.google.com/";
+
+    fn google_calendar_url(u: Option<String>) -> Option<String> {
+        let parsed = url::Url::parse(u.as_deref()?).ok()?;
+        (parsed.scheme() == "https"
+            && matches!(parsed.host_str(), Some("www.google.com" | "calendar.google.com")))
+        .then(|| parsed.into())
+    }
+
+    let mut event_url = google_calendar_url(url);
+    if event_url.is_none() {
+        if let Ok(Some(google::EventLookup::Found { url, .. })) =
+            google::get_event(&app_handle, &event_id).await
+        {
+            event_url = google_calendar_url(url);
+        }
+    }
+
+    app_handle
+        .opener()
+        .open_url(event_url.as_deref().unwrap_or(FALLBACK), None::<&str>)
+        .map_err(|e| e.to_string())?;
+    Ok(event_url)
 }
 
 /// The frontend reports which events have tasks (event ID -> last synced event name).

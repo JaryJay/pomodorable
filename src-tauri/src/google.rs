@@ -73,6 +73,8 @@ struct ApiEvent {
     summary: Option<String>,
     start: Option<ApiEventTime>,
     end: Option<ApiEventTime>,
+    #[serde(rename = "htmlLink")]
+    html_link: Option<String>,
     #[serde(default)]
     attendees: Vec<ApiAttendee>,
 }
@@ -97,6 +99,8 @@ pub struct CalendarEvent {
     pub summary: String,
     pub start: DateTime<Utc>,
     pub end: DateTime<Utc>,
+    /// The event's page in Google Calendar.
+    pub url: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -426,6 +430,7 @@ pub async fn events_starting_between(
                 summary: e.summary.unwrap_or_else(|| "(No title)".into()),
                 start,
                 end,
+                url: e.html_link,
             })
         })
         .collect();
@@ -435,7 +440,12 @@ pub async fn events_starting_between(
 /// What Google says about an event we created a task for.
 pub enum EventLookup {
     /// The event exists; `cancelled` is true if it was deleted or cancelled.
-    Found { summary: String, cancelled: bool },
+    Found {
+        summary: String,
+        cancelled: bool,
+        /// The event's page in Google Calendar.
+        url: Option<String>,
+    },
     /// Google no longer has the event at all.
     Gone,
 }
@@ -475,5 +485,6 @@ pub async fn get_event(app: &AppHandle, event_id: &str) -> Result<Option<EventLo
     Ok(Some(EventLookup::Found {
         summary: event.summary.unwrap_or_else(|| "(No title)".into()),
         cancelled: event.status.as_deref() == Some("cancelled"),
+        url: event.html_link,
     }))
 }
