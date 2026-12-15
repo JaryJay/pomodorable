@@ -53,9 +53,12 @@
         invoke("set_linked_calendar_events", { events }).catch(console.error);
     }
 
-    /** Pomodoros that fit in an event's length (pomodoro time only, no breaks), at least 1. */
-    function estimateFromDuration(start: string, end: string): number {
-        const minutes = (Date.parse(end) - Date.parse(start)) / 60_000;
+    /**
+     * Pomodoros that fit in the time left in an event (all of it if it hasn't
+     * started), counting pomodoro time only, no breaks. At least 1.
+     */
+    function estimateFromRemaining(start: string, end: string): number {
+        const minutes = (Date.parse(end) - Math.max(Date.parse(start), Date.now())) / 60_000;
         return Math.max(1, Math.ceil(minutes / settings.pomodoroMinutes));
     }
 
@@ -79,7 +82,7 @@
                         id: Date.now() + i,
                         name: change.name,
                         description: "",
-                        estimatedPomodoros: estimateFromDuration(change.start, change.end),
+                        estimatedPomodoros: estimateFromRemaining(change.start, change.end),
                         completedPomodoros: 0,
                         done: false,
                         calendarEventId: change.eventId,

@@ -101,11 +101,11 @@ pub fn start(app: AppHandle) {
 
 async fn poll(app: &AppHandle, seen: &mut HashMap<String, DateTime<Utc>>) -> Result<(), String> {
     let now = Utc::now();
-    let Some(events) = google::events_starting_between(app, now, now + LEAD_TIME).await? else {
+    let Some(events) = google::current_and_upcoming_events(app, now, now + LEAD_TIME).await? else {
         return Ok(()); // not connected
     };
 
-    let mut changes = create_tasks_for_upcoming(app, events, now, seen);
+    let mut changes = create_tasks_for_events(app, events, now, seen);
     changes.extend(sync_linked_events(app).await);
 
     if !changes.is_empty() {
@@ -115,7 +115,9 @@ async fn poll(app: &AppHandle, seen: &mut HashMap<String, DateTime<Utc>>) -> Res
     Ok(())
 }
 
-fn create_tasks_for_upcoming(
+/// Turns events not seen before into tasks, with a notification for each.
+/// `seen` maps each occurrence's key to when it ends.
+fn create_tasks_for_events(
     app: &AppHandle,
     events: Vec<google::CalendarEvent>,
     now: DateTime<Utc>,
@@ -127,18 +129,12 @@ fn create_tasks_for_upcoming(
         if seen.contains_key(&key) {
             continue;
         }
-        seen.insert(key, event.start);
+        seen.insert(key, event.end.max(event.start));
 
-        let minutes = (event.start - now).num_minutes().max(0);
-        let when = match minutes {
-            0 => "now".to_string(),
-            1 => "in 1 minute".to_string(),
-            m => format!("in {m} minutes"),
-        };
         let _ = app
             .notification()
             .builder()
-            .title(format!("{} starts {when}", event.summary))
+            .title(notification_title(&event.summary, event.start, now))
             .body("Added it to your Pomodorable tasks.")
             .show();
 
@@ -152,8 +148,9 @@ fn create_tasks_for_upcoming(
     }
 
     if !new_tasks.is_empty() {
-        // Forget occurrences that started over a day ago.
-        seen.retain(|_, start| *start > now - chrono::Duration::days(1));
+        // Forget occurrences that ended over a day ago. (Older entries hold the
+        // start instead, which only makes them go sooner.)
+        seen.retain(|_, end| *end > now - chrono::Duration::days(1));
         save_seen(app, seen);
     }
     new_tasks
@@ -198,4 +195,49 @@ async fn sync_linked_events(app: &AppHandle) -> Vec<CalendarChange> {
         }
     }
     changes
+}
+
+fn notification_title(summary: &str, start: DateTime<Utc>, now: DateTime<Utc>) -> String {
+    if start <= now {
+        return format!("{summary} is underway");
+    }
+    // Round up, so an event 4m30s away says "in 5 minutes", not "now".
+    let minutes = ((start - now).num_seconds() + 59) / 60;
+    match minutes {
+        1 => format!("{summary} starts in 1 minute"),
+        m => format!("{summary} starts in {m} minutes"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::google::is_current_or_upcoming;
+
+    fn at(minutes: i64) -> DateTime<Utc> {
+        DateTime::from_timestamp(1_800_000_000 + minutes * 60, 0).unwrap()
+    }
+
+    #[test]
+    fn picks_up_upcoming_and_underway_events() {
+        let (now, until) = (at(0), at(5));
+        let ok = |start, end| is_current_or_upcoming(at(start), at(end), now, until);
+        assert!(ok(3, 30), "starts within the lead time");
+        assert!(ok(-20, 10), "underway");
+        assert!(ok(-1440, 60), "underway for a day");
+        assert!(!ok(6, 30), "starts later");
+        assert!(!ok(-30, 0), "just ended");
+        assert!(!ok(-30, -10), "over");
+        assert!(ok(2, 2), "no length, upcoming");
+        assert!(!ok(-2, -2), "no length, past");
+    }
+
+    #[test]
+    fn notification_says_when() {
+        let now = at(0);
+        assert_eq!(notification_title("Standup", at(-10), now), "Standup is underway");
+        assert_eq!(notification_title("Standup", at(0), now), "Standup is underway");
+        assert_eq!(notification_title("Standup", now + chrono::Duration::seconds(30), now), "Standup starts in 1 minute");
+        assert_eq!(notification_title("Standup", now + chrono::Duration::seconds(270), now), "Standup starts in 5 minutes");
+    }
 }

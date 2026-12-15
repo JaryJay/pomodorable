@@ -381,9 +381,10 @@ async fn access_token(app: &AppHandle) -> Result<Option<String>, String> {
     Ok(Some(token.access_token))
 }
 
-/// Timed, non-declined events on the primary calendar starting in `(from, to]`.
+/// Timed, non-declined events on the primary calendar that are underway at
+/// `from` or start by `to` (see [`is_current_or_upcoming`]).
 /// `Ok(None)` means Google Calendar isn't connected.
-pub async fn events_starting_between(
+pub async fn current_and_upcoming_events(
     app: &AppHandle,
     from: DateTime<Utc>,
     to: DateTime<Utc>,
@@ -392,8 +393,7 @@ pub async fn events_starting_between(
         return Ok(None);
     };
 
-    // timeMin filters on event *end*, so events already underway come back too;
-    // the start-time check below drops them.
+    // timeMin filters on event *end*, so events already underway come back too.
     let response: EventsResponse = http()
         .get(EVENTS_URL)
         .bearer_auth(token)
@@ -425,7 +425,7 @@ pub async fn events_starting_between(
         .filter_map(|e| {
             let start = e.start?.date_time?; // all-day events have no dateTime
             let end = e.end.and_then(|t| t.date_time).unwrap_or(start);
-            (start > from && start <= to).then(|| CalendarEvent {
+            is_current_or_upcoming(start, end, from, to).then(|| CalendarEvent {
                 id: e.id,
                 summary: e.summary.unwrap_or_else(|| "(No title)".into()),
                 start,
@@ -435,6 +435,17 @@ pub async fn events_starting_between(
         })
         .collect();
     Ok(Some(events))
+}
+
+/// Whether an event starts by `to` and hasn't ended at `from`: upcoming, or
+/// already underway. Events without a length (start == end) count until they start.
+pub fn is_current_or_upcoming(
+    start: DateTime<Utc>,
+    end: DateTime<Utc>,
+    from: DateTime<Utc>,
+    to: DateTime<Utc>,
+) -> bool {
+    start <= to && (end > from || start > from)
 }
 
 /// What Google says about an event we created a task for.
