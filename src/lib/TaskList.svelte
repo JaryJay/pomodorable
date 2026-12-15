@@ -4,7 +4,8 @@
     import { onMount, tick } from "svelte";
     import TaskCard from "./TaskCard.svelte";
     import MaterialSymbolsAddRounded from "~icons/material-symbols/add-rounded";
-    import { parseTaskText, type CalendarChange, type Task } from "./tasks";
+    import { newTaskId, parseTaskText, type CalendarChange, type Task } from "./tasks";
+    import { attachTaskList, tasksChanged } from "./sync/sync.svelte";
     import type { PomodoroCompleted } from "./timer";
     import { settings } from "./appSettings.svelte";
     import { History } from "./history";
@@ -41,6 +42,7 @@
     function save() {
         invoke("save_data", { data: JSON.stringify(tasks) }).catch(console.error);
         reportLinkedEvents();
+        tasksChanged(); // uploads to the account, if signed in
     }
 
     /** Tells the Rust side which calendar events have tasks, so it can sync renames and deletes. */
@@ -79,7 +81,7 @@
                 case "created":
                     if (task) return;
                     tasks.push({
-                        id: Date.now() + i,
+                        id: newTaskId() + i,
                         name: change.name,
                         description: change.notes,
                         estimatedPomodoros: estimateFromRemaining(change.start, change.end),
@@ -129,6 +131,14 @@
         (async () => {
             await loadUserSettings();
             loaded = true;
+            // Signed in, other devices' changes come in through here.
+            attachTaskList({
+                get: () => tasks,
+                set: (next) => {
+                    tasks = next;
+                    save();
+                },
+            });
 
             // Listen before the first pull so no queued task is missed.
             for (const stop of await Promise.all([
@@ -182,7 +192,7 @@
         const { name, description } = parseTaskText(newTaskName);
         if (!name) return;
         const task: Task = {
-            id: Date.now(),
+            id: newTaskId(),
             name,
             description,
             estimatedPomodoros: null,

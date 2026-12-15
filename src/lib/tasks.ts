@@ -17,6 +17,12 @@ export interface Task {
 	calendarEventUrl?: string,
 }
 
+/**
+ * A new task id: milliseconds with three random digits, so two devices never
+ * make the same one (still well within a safe integer).
+ */
+export const newTaskId = () => Date.now() * 1000 + Math.floor(Math.random() * 1000);
+
 /** A change queued by the Rust side from Google Calendar (calendar -> app only). */
 export type CalendarChange =
 	| { kind: "created", eventId: string, name: string, notes: string, start: string, end: string, url: string | null }

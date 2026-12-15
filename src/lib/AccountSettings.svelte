@@ -1,6 +1,16 @@
 <script lang="ts">
 	import MaterialSymbolsAccountCircleOutline from "~icons/material-symbols/account-circle-outline";
 	import { account, signIn, signOut } from "./sync/account.svelte";
+	import { syncStatus } from "./sync/sync.svelte";
+
+	const status = $derived(
+		{
+			off: "",
+			syncing: "Syncing…",
+			synced: "Synced with your other devices.",
+			offline: "Offline: changes will sync when you're back online.",
+		}[syncStatus.state],
+	);
 </script>
 
 <section class="space-y-3">
@@ -18,6 +28,7 @@
 						Signed in as <span class="text-white">{account.profile?.displayName}</span>{#if account.user.email && account.user.email !== account.profile?.displayName}
 							({account.user.email}){/if}.
 					</p>
+					{#if status}<p class="text-sm text-white/70">{status}</p>{/if}
 				{:else}
 					<p class="text-sm text-white/70">
 						Optional. Sign in to keep your tasks, history, settings and purchases on all your
