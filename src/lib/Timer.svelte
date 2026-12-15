@@ -1,113 +1,47 @@
 <script lang="ts">
     import { onMount } from "svelte";
+    import { listen } from "@tauri-apps/api/event";
     import {
         isPermissionGranted,
         requestPermission,
-        sendNotification,
     } from "@tauri-apps/plugin-notification";
     import Button from "./Button.svelte";
     import MaterialSymbolsSkipNextRounded from "~icons/material-symbols/skip-next-rounded";
     import MaterialSymbolsSettings from "~icons/material-symbols/settings";
-    import { LONG_BREAK, POMODORO, SHORT_BREAK, phaseSeconds, states } from "./timer";
     import TextButton from "./TextButton.svelte";
     import SettingsDialog from "./SettingsDialog.svelte";
-    import { completedPomodoroCount } from "./store";
     import { settings } from "./appSettings.svelte";
+    import {
+        getTimer,
+        phases,
+        remainingMs,
+        setPhase,
+        skipPhase,
+        toggleTimer,
+        type TimerSnapshot,
+    } from "./timer";
 
-    let on = $state(false);
-    let intervalID = 0;
-    let time = $state(0);
-    let currentState = $state(0);
-    let pomodoroNumber = $state(1);
-
-    function updateTime() {
-        time++;
-        if (time >= phaseSeconds(currentState)) {
-            moveToNextState();
-        }
-    }
-
-    function moveToNextState() {
-        if (currentState == POMODORO) {
-            completedPomodoroCount.update((c) => c + 1);
-
-            if (pomodoroNumber % 4 != 0) {
-                sendNotification({
-                    title: "Time's up!",
-                    body: "Time to take a short break.",
-                    sound: "IM",
-                });
-                currentState = SHORT_BREAK;
-            } else {
-                sendNotification({
-                    title: "Time's up!",
-                    body: "Time to take a long break.",
-                    sound: "IM",
-                });
-                currentState = LONG_BREAK;
-            }
-        } else {
-            sendNotification({
-                title: "Break's over!",
-                body: "Time to start your pomodoro.",
-                sound: "Reminder",
-            });
-            currentState = POMODORO;
-            pomodoroNumber++;
-        }
-        time = 0;
-
-        const autoStart =
-            settings.autoStartNext === "always" ||
-            (settings.autoStartNext === "breaks" && currentState !== POMODORO);
-        if (!autoStart) pause();
-    }
-
-    function setState(newState: number) {
-        currentState = newState;
-        time = 0;
-    }
-
-    const formattedTime = $derived.by((): string => {
-        const displayTime = settings.countdown
-            ? Math.max(0, phaseSeconds(currentState) - time)
-            : time;
-        const seconds = displayTime % 60;
-        const minutes = (displayTime - seconds) / 60;
-        let result: string = (minutes < 10 ? "0" : "") + minutes;
-        result += (seconds < 10 ? ":0" : ":") + seconds;
-        return result;
-    });
-
-    function start() {
-        if (on) return;
-        on = true;
-        intervalID = setInterval(updateTime, 1000);
-    }
-
-    function pause() {
-        on = false;
-        clearInterval(intervalID);
-    }
-
-    onMount(() => {
-        if (settings.startOnLaunch) start();
-        return () => clearInterval(intervalID);
-    });
-
-    onMount(async () => {
-        let permissionGranted = await isPermissionGranted();
-
-        if (!permissionGranted) {
-            const permission = await requestPermission();
-            permissionGranted = permission === "granted";
-        }
-    });
-
-    const toggleTimer = () => (on ? pause() : start());
+    let timer = $state<TimerSnapshot | null>(null);
+    /** Redrawn a few times a second; the Rust side keeps the actual time. */
+    let now = $state(Date.now());
 
     let settingsOpen = $state(false);
     const openSettings = () => (settingsOpen = true);
+
+    const formattedTime = $derived.by((): string => {
+        if (!timer) return "--:--";
+        const remaining = remainingMs(timer, now);
+        const shownMs = settings.countdown ? remaining : timer.durationMs - remaining;
+        // Count down in whole seconds that round up, so the display hits 00:00 when the phase ends.
+        const totalSeconds = settings.countdown ? Math.ceil(shownMs / 1000) : Math.floor(shownMs / 1000);
+        const minutes = Math.floor(totalSeconds / 60);
+        const seconds = totalSeconds % 60;
+        return `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
+    });
+
+    const atStartOfPhase = $derived(!!timer && !timer.running && timer.remainingMs === timer.durationMs);
+
+    const toggle = () => toggleTimer().catch(console.error);
 
     function onWindowKeyDown(event: KeyboardEvent) {
         if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return;
@@ -119,32 +53,55 @@
             // Cmd+Enter starts/pauses the timer from anywhere in the app,
             // without also submitting a focused form.
             event.preventDefault();
-            toggleTimer();
+            toggle();
         }
     }
+
+    onMount(() => {
+        let unlisten: (() => void) | undefined;
+        let destroyed = false;
+        (async () => {
+            const stop = await listen<TimerSnapshot>("timer-state", (event) => (timer = event.payload));
+            if (destroyed) return stop();
+            unlisten = stop;
+            timer = await getTimer();
+        })().catch(console.error);
+
+        const redraw = setInterval(() => (now = Date.now()), 250);
+
+        (async () => {
+            if (!(await isPermissionGranted())) await requestPermission();
+        })().catch(console.error);
+
+        return () => {
+            destroyed = true;
+            unlisten?.();
+            clearInterval(redraw);
+        };
+    });
 </script>
 
 <div class="panel py-4 md:py-5 lg:py-6 px-2 md:px-8 grid grid-cols-12">
     <div class="col-span-1"></div>
     <div class="col-span-10">
         <div class="flex justify-center space-x-1 md:space-x-4 mb-4">
-            {#each states as state, i (state.name)}
-                {#if i == currentState}
+            {#each phases as phase (phase.id)}
+                {#if phase.id === timer?.phase}
                     <TextButton class="bg-gray-600/40"
-                        ><b>{state.name}</b></TextButton
+                        ><b>{phase.name}</b></TextButton
                     >
                 {:else}
-                    <TextButton onclick={() => setState(i)}
-                        >{state.name}</TextButton
+                    <TextButton onclick={() => setPhase(phase.id).catch(console.error)}
+                        >{phase.name}</TextButton
                     >
                 {/if}
             {/each}
         </div>
-        <h1 class="text-8xl leading-tight">{formattedTime}</h1>
-        <div class="text-gray-100/60 pb-2">#{pomodoroNumber}</div>
+        <h1 class="text-8xl leading-tight tabular-nums">{formattedTime}</h1>
+        <div class="text-gray-100/60 pb-2">#{timer?.pomodoroNumber ?? 1}</div>
 
-        <Button onclick={toggleTimer} class="w-1/2" title="{on ? 'Pause' : 'Start'} (⌘↵)" aria-keyshortcuts="Meta+Enter"
-            >{on ? "Pause" : time === 0 ? "Start" : "Resume"}</Button
+        <Button onclick={toggle} class="w-1/2" title="{timer?.running ? 'Pause' : 'Start'} (⌘↵)" aria-keyshortcuts="Meta+Enter"
+            >{timer?.running ? "Pause" : atStartOfPhase ? "Start" : "Resume"}</Button
         >
     </div>
     <div class="col-span-1 flex flex-col justify-between items-end my-1">
@@ -153,7 +110,7 @@
                 class="text-lg opacity-60 hover:opacity-100 transition-all"
             />
         </TextButton>
-        <TextButton onclick={moveToNextState}>
+        <TextButton onclick={() => skipPhase().catch(console.error)} title="Skip to next phase" aria-label="Skip to next phase">
             <MaterialSymbolsSkipNextRounded
                 class="text-lg opacity-60 hover:opacity-100 transition-all"
             />

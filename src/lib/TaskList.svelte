@@ -5,7 +5,7 @@
     import TaskCard from "./TaskCard.svelte";
     import MaterialSymbolsAddRounded from "~icons/material-symbols/add-rounded";
     import type { CalendarChange, Task } from "./tasks";
-    import { completedPomodoroCount } from "./store";
+    import { getTimer, type PomodoroCompleted } from "./timer";
     import { settings } from "./appSettings.svelte";
     import { History } from "./history";
 
@@ -14,6 +14,8 @@
     let currentTask: Task | null = $state(null);
     let draggedTaskIndex: number = $state(-1);
     let tasks: Task[] = $state([]);
+    /** Set once saved tasks and the timer's current task have been restored. */
+    let loaded = $state(false);
     let newTaskName = $state("");
     /** Undo/redo for the user's own edits (not calendar sync or pomodoro counts). */
     const history = new History();
@@ -102,28 +104,46 @@
         save();
     }
 
+    /** Credits a finished pomodoro to the task it ran for. */
+    function onPomodoroCompleted(completed: PomodoroCompleted) {
+        const task = completed.taskId === null ? undefined : findTask(completed.taskId);
+        if (!task) return;
+        task.completedPomodoros++;
+        save();
+    }
+
+    // Tell the timer which task pomodoros count toward (also used for history).
+    $effect(() => {
+        if (!loaded) return;
+        const task = currentTask ? { id: currentTask.id, name: currentTask.name } : null;
+        invoke("timer_set_current_task", { task }).catch(console.error);
+    });
+
     onMount(() => {
-        let unlisten: (() => void) | undefined;
+        const unlisteners: (() => void)[] = [];
         let destroyed = false;
         (async () => {
             await loadUserSettings();
+            const timer = await getTimer();
+            currentTask = tasks.find((t) => t.id === timer.currentTaskId) ?? null;
+            loaded = true;
+
             // Listen before the first pull so no queued task is missed.
-            const stop = await listen("calendar-tasks-pending", pullCalendarChanges);
-            if (destroyed) return stop();
-            unlisten = stop;
+            for (const stop of await Promise.all([
+                listen("calendar-tasks-pending", pullCalendarChanges),
+                listen<PomodoroCompleted>("pomodoro-completed", (event) => onPomodoroCompleted(event.payload)),
+            ])) {
+                if (destroyed) stop();
+                else unlisteners.push(stop);
+            }
+            if (destroyed) return;
             reportLinkedEvents();
             await pullCalendarChanges();
-        })();
+        })().catch(console.error);
 
-        const unsubscribe = completedPomodoroCount.subscribe(() => {
-            if (!currentTask) return;
-            currentTask.completedPomodoros++;
-            save();
-        });
         return () => {
             destroyed = true;
-            unlisten?.();
-            unsubscribe();
+            unlisteners.forEach((stop) => stop());
         };
     });
 

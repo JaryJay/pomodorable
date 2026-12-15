@@ -16,6 +16,7 @@ use tauri::{
 
 mod calendar_watch;
 mod google;
+mod timer;
 
 // struct DiscordClientWrapper<'a> {
 //     client: Mutex<&'a mut DiscordIpcClient>
@@ -48,10 +49,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             google_connect,
             google_disconnect,
             take_calendar_changes,
+            timer::timer_get,
+            timer::timer_toggle,
+            timer::timer_set_phase,
+            timer::timer_skip,
+            timer::timer_configure,
+            timer::timer_set_current_task,
             open_calendar_event,
             set_linked_calendar_events
         ])
         .setup(|app| {
+            app.manage(timer::Timer::load(app.handle()));
+            timer::start(app.handle().clone());
             setup_tray(app)?;
             calendar_watch::start(app.handle().clone());
             Ok(())

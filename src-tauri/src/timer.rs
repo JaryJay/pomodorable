@@ -1,0 +1,453 @@
+//! The pomodoro timer. It lives on the Rust side so it keeps accurate time while
+//! the window is hidden (a hidden webview's timers can be throttled), and it is
+//! saved to disk so a running pomodoro survives restarts.
+//!
+//! Time is kept as an end timestamp while running (and the remaining time while
+//! paused), so a late tick never makes a phase run long.
+
+use std::{fs, path::PathBuf, sync::Mutex, time::Duration};
+
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Emitter, Manager};
+use tauri_plugin_notification::NotificationExt;
+
+const STATE_FILE: &str = "timer_state.json";
+const TICK: Duration = Duration::from_millis(500);
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "camelCase")]
+pub enum Phase {
+    Pomodoro,
+    ShortBreak,
+    LongBreak,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "camelCase")]
+pub enum AutoStart {
+    Always,
+    Breaks,
+    Never,
+}
+
+/// Timer settings, pushed by the frontend whenever they change.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TimerConfig {
+    pub pomodoro_minutes: f64,
+    pub short_break_minutes: f64,
+    pub long_break_minutes: f64,
+    pub start_on_launch: bool,
+    pub auto_start_next: AutoStart,
+}
+
+impl Default for TimerConfig {
+    fn default() -> Self {
+        Self {
+            pomodoro_minutes: 25.0,
+            short_break_minutes: 6.5,
+            long_break_minutes: 12.0,
+            start_on_launch: false,
+            auto_start_next: AutoStart::Breaks,
+        }
+    }
+}
+
+impl TimerConfig {
+    fn duration_ms(&self, phase: Phase) -> i64 {
+        let minutes = match phase {
+            Phase::Pomodoro => self.pomodoro_minutes,
+            Phase::ShortBreak => self.short_break_minutes,
+            Phase::LongBreak => self.long_break_minutes,
+        };
+        (minutes.max(0.0) * 60_000.0).round() as i64
+    }
+}
+
+/// The task pomodoros currently count toward.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct CurrentTask {
+    pub id: i64,
+    pub name: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+struct TimerState {
+    phase: Phase,
+    pomodoro_number: u32,
+    /// Set while running: when the current phase ends.
+    ends_at: Option<DateTime<Utc>>,
+    /// Time left while paused.
+    remaining_ms: i64,
+    config: TimerConfig,
+    current_task: Option<CurrentTask>,
+}
+
+impl TimerState {
+    fn new(config: TimerConfig) -> Self {
+        Self {
+            phase: Phase::Pomodoro,
+            pomodoro_number: 1,
+            ends_at: None,
+            remaining_ms: config.duration_ms(Phase::Pomodoro),
+            config,
+            current_task: None,
+        }
+    }
+
+    fn running(&self) -> bool {
+        self.ends_at.is_some()
+    }
+
+    fn remaining_ms(&self, now: DateTime<Utc>) -> i64 {
+        match self.ends_at {
+            Some(end) => (end - now).num_milliseconds().max(0),
+            None => self.remaining_ms,
+        }
+    }
+
+    fn start(&mut self, now: DateTime<Utc>) {
+        if self.ends_at.is_none() {
+            self.ends_at = Some(now + chrono::Duration::milliseconds(self.remaining_ms));
+        }
+    }
+
+    fn pause(&mut self, now: DateTime<Utc>) {
+        if self.ends_at.is_some() {
+            self.remaining_ms = self.remaining_ms(now);
+            self.ends_at = None;
+        }
+    }
+
+    /// Switches to `phase` with a full duration, keeping the running/paused state.
+    fn enter_phase(&mut self, phase: Phase, run: bool, now: DateTime<Utc>) {
+        self.phase = phase;
+        self.remaining_ms = self.config.duration_ms(phase);
+        self.ends_at = run.then(|| now + chrono::Duration::milliseconds(self.remaining_ms));
+    }
+
+    fn next_phase(&self) -> Phase {
+        match self.phase {
+            Phase::Pomodoro if self.pomodoro_number % 4 == 0 => Phase::LongBreak,
+            Phase::Pomodoro => Phase::ShortBreak,
+            _ => Phase::Pomodoro,
+        }
+    }
+
+    fn auto_start(&self, phase: Phase) -> bool {
+        match self.config.auto_start_next {
+            AutoStart::Always => true,
+            AutoStart::Breaks => phase != Phase::Pomodoro,
+            AutoStart::Never => false,
+        }
+    }
+
+    /// Applies new settings, keeping the time already spent in the current phase.
+    fn configure(&mut self, config: TimerConfig, now: DateTime<Utc>) {
+        let elapsed = self.config.duration_ms(self.phase) - self.remaining_ms(now);
+        self.config = config;
+        let remaining = (self.config.duration_ms(self.phase) - elapsed).max(0);
+        match self.ends_at {
+            Some(_) => self.ends_at = Some(now + chrono::Duration::milliseconds(remaining)),
+            None => self.remaining_ms = remaining,
+        }
+    }
+}
+
+/// What the frontend renders.
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct TimerSnapshot {
+    phase: Phase,
+    pomodoro_number: u32,
+    running: bool,
+    /// Milliseconds since the epoch when the phase ends, while running.
+    ends_at: Option<i64>,
+    remaining_ms: i64,
+    duration_ms: i64,
+    current_task_id: Option<i64>,
+}
+
+/// Sent when a pomodoro runs to completion (not when skipped).
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct PomodoroCompleted {
+    pub task_id: Option<i64>,
+    pub task_name: Option<String>,
+    pub completed_at: DateTime<Utc>,
+    pub duration_ms: i64,
+}
+
+pub struct Timer {
+    state: Mutex<TimerState>,
+}
+
+fn state_path(app: &AppHandle) -> Option<PathBuf> {
+    let dir = app.path().app_config_dir().ok()?;
+    fs::create_dir_all(&dir).ok()?;
+    Some(dir.join(STATE_FILE))
+}
+
+impl Timer {
+    /// Loads the saved timer, honoring "start on launch".
+    pub fn load(app: &AppHandle) -> Self {
+        let saved: Option<TimerState> = state_path(app)
+            .and_then(|p| fs::read_to_string(p).ok())
+            .and_then(|s| serde_json::from_str(&s).ok());
+        let mut state = saved.unwrap_or_else(|| TimerState::new(TimerConfig::default()));
+        if !state.running() && state.config.start_on_launch {
+            state.start(Utc::now());
+        }
+        Self {
+            state: Mutex::new(state),
+        }
+    }
+
+    fn snapshot_of(state: &TimerState, now: DateTime<Utc>) -> TimerSnapshot {
+        TimerSnapshot {
+            phase: state.phase,
+            pomodoro_number: state.pomodoro_number,
+            running: state.running(),
+            ends_at: state.ends_at.map(|t| t.timestamp_millis()),
+            remaining_ms: state.remaining_ms(now),
+            duration_ms: state.config.duration_ms(state.phase),
+            current_task_id: state.current_task.as_ref().map(|t| t.id),
+        }
+    }
+
+    pub fn snapshot(&self) -> TimerSnapshot {
+        Self::snapshot_of(&self.state.lock().unwrap(), Utc::now())
+    }
+
+    pub fn current_task(&self) -> Option<CurrentTask> {
+        self.state.lock().unwrap().current_task.clone()
+    }
+
+    /// Runs `f` on the state, then saves it and tells the frontend.
+    pub fn update(&self, app: &AppHandle, f: impl FnOnce(&mut TimerStateHandle)) {
+        let snapshot = {
+            let mut state = self.state.lock().unwrap();
+            let now = Utc::now();
+            f(&mut TimerStateHandle {
+                state: &mut state,
+                now,
+            });
+            if let (Some(path), Ok(json)) = (state_path(app), serde_json::to_string(&*state)) {
+                let _ = fs::write(path, json);
+            }
+            Self::snapshot_of(&state, now)
+        };
+        let _ = app.emit("timer-state", snapshot);
+    }
+
+    /// Moves to the next phase if the current one's time is up.
+    fn tick(&self, app: &AppHandle) {
+        let finished = {
+            let state = self.state.lock().unwrap();
+            matches!(state.ends_at, Some(end) if Utc::now() >= end)
+        };
+        if finished {
+            complete_phase(app, true);
+        }
+    }
+}
+
+/// Mutable access to the timer for `Timer::update`.
+pub struct TimerStateHandle<'a> {
+    state: &'a mut TimerState,
+    now: DateTime<Utc>,
+}
+
+impl TimerStateHandle<'_> {
+    pub fn start(&mut self) {
+        self.state.start(self.now);
+    }
+    pub fn pause(&mut self) {
+        self.state.pause(self.now);
+    }
+    pub fn toggle(&mut self) {
+        if self.state.running() {
+            self.pause();
+        } else {
+            self.start();
+        }
+    }
+    pub fn set_phase(&mut self, phase: Phase) {
+        let run = self.state.running();
+        self.state.enter_phase(phase, run, self.now);
+    }
+    pub fn configure(&mut self, config: TimerConfig) {
+        self.state.configure(config, self.now);
+    }
+    pub fn set_current_task(&mut self, task: Option<CurrentTask>) {
+        self.state.current_task = task;
+    }
+}
+
+/// Moves to the next phase. `finished` is true when the phase ran out (rather
+/// than being skipped): only then is a pomodoro counted and a notification sent.
+pub fn complete_phase(app: &AppHandle, finished: bool) {
+    let timer = app.state::<Timer>();
+    let mut completed = None;
+    let mut notification = None;
+
+    timer.update(app, |t| {
+        let state = &mut *t.state;
+        let now = t.now;
+        let ended = state.phase;
+        let next = state.next_phase();
+
+        if ended == Phase::Pomodoro && finished {
+            completed = Some(PomodoroCompleted {
+                task_id: state.current_task.as_ref().map(|t| t.id),
+                task_name: state.current_task.as_ref().map(|t| t.name.clone()),
+                completed_at: now,
+                duration_ms: state.config.duration_ms(Phase::Pomodoro),
+            });
+        }
+        if ended != Phase::Pomodoro {
+            state.pomodoro_number += 1;
+        }
+
+        let run = state.auto_start(next);
+        state.enter_phase(next, run, now);
+
+        if finished {
+            notification = Some(match next {
+                Phase::ShortBreak => ("Time's up!", "Time to take a short break."),
+                Phase::LongBreak => ("Time's up!", "Time to take a long break."),
+                Phase::Pomodoro => ("Break's over!", "Time to start your pomodoro."),
+            });
+        }
+    });
+
+    if let Some((title, body)) = notification {
+        let _ = app.notification().builder().title(title).body(body).show();
+    }
+    if let Some(completed) = completed {
+        let _ = app.emit("pomodoro-completed", completed);
+    }
+}
+
+/// Ticks the timer from a background task, independent of the webview.
+pub fn start(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        let mut interval = tokio::time::interval(TICK);
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            interval.tick().await;
+            app.state::<Timer>().tick(&app);
+        }
+    });
+}
+
+// --- Commands
+
+#[tauri::command]
+pub fn timer_get(timer: tauri::State<'_, Timer>) -> TimerSnapshot {
+    timer.snapshot()
+}
+
+#[tauri::command]
+pub fn timer_toggle(app: AppHandle, timer: tauri::State<'_, Timer>) {
+    timer.update(&app, |t| t.toggle());
+}
+
+#[tauri::command]
+pub fn timer_set_phase(app: AppHandle, timer: tauri::State<'_, Timer>, phase: Phase) {
+    timer.update(&app, |t| t.set_phase(phase));
+}
+
+#[tauri::command]
+pub fn timer_skip(app: AppHandle) {
+    complete_phase(&app, false);
+}
+
+#[tauri::command]
+pub fn timer_configure(app: AppHandle, timer: tauri::State<'_, Timer>, config: TimerConfig) {
+    timer.update(&app, |t| t.configure(config));
+}
+
+#[tauri::command]
+pub fn timer_set_current_task(
+    app: AppHandle,
+    timer: tauri::State<'_, Timer>,
+    task: Option<CurrentTask>,
+) {
+    timer.update(&app, |t| t.set_current_task(task));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(seconds: i64) -> DateTime<Utc> {
+        DateTime::from_timestamp(1_800_000_000 + seconds, 0).unwrap()
+    }
+
+    fn timer() -> TimerState {
+        TimerState::new(TimerConfig {
+            pomodoro_minutes: 25.0,
+            short_break_minutes: 5.0,
+            long_break_minutes: 15.0,
+            ..TimerConfig::default()
+        })
+    }
+
+    #[test]
+    fn keeps_time_from_the_clock_across_pause_and_resume() {
+        let mut t = timer();
+        t.start(at(0));
+        assert_eq!(t.remaining_ms(at(60)), 24 * 60_000);
+        t.pause(at(60));
+        // Time doesn't pass while paused.
+        assert_eq!(t.remaining_ms(at(600)), 24 * 60_000);
+        t.start(at(600));
+        assert_eq!(t.remaining_ms(at(660)), 23 * 60_000);
+        assert_eq!(t.remaining_ms(at(10_000)), 0);
+    }
+
+    #[test]
+    fn changing_a_duration_keeps_the_time_already_spent() {
+        let mut t = timer();
+        t.start(at(0));
+        let mut config = t.config.clone();
+        config.pomodoro_minutes = 30.0;
+        t.configure(config, at(10 * 60));
+        assert_eq!(t.remaining_ms(at(10 * 60)), 20 * 60_000);
+
+        // Shortening below the time spent ends the phase right away.
+        let mut config = t.config.clone();
+        config.pomodoro_minutes = 5.0;
+        t.configure(config, at(10 * 60));
+        assert_eq!(t.remaining_ms(at(10 * 60)), 0);
+    }
+
+    #[test]
+    fn every_fourth_pomodoro_is_followed_by_a_long_break() {
+        let mut t = timer();
+        for n in 1..=4 {
+            t.pomodoro_number = n;
+            t.phase = Phase::Pomodoro;
+            let expected = if n == 4 { Phase::LongBreak } else { Phase::ShortBreak };
+            assert_eq!(t.next_phase(), expected, "after pomodoro {n}");
+        }
+        t.phase = Phase::ShortBreak;
+        assert_eq!(t.next_phase(), Phase::Pomodoro);
+    }
+
+    #[test]
+    fn auto_start_follows_the_setting() {
+        let mut t = timer();
+        t.config.auto_start_next = AutoStart::Breaks;
+        assert!(t.auto_start(Phase::ShortBreak));
+        assert!(!t.auto_start(Phase::Pomodoro));
+        t.config.auto_start_next = AutoStart::Never;
+        assert!(!t.auto_start(Phase::LongBreak));
+        t.config.auto_start_next = AutoStart::Always;
+        assert!(t.auto_start(Phase::Pomodoro));
+    }
+}

@@ -1,3 +1,5 @@
+import { invoke } from "@tauri-apps/api/core";
+
 /** When the timer moves to the next phase by itself. */
 export type AutoStart = "always" | "breaks" | "never";
 
@@ -38,5 +40,18 @@ export const settings: Settings = $state(load());
 $effect.root(() => {
 	$effect(() => {
 		localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
+	});
+
+	// The timer runs on the Rust side; keep its settings in sync.
+	$effect(() => {
+		invoke("timer_configure", {
+			config: {
+				pomodoroMinutes: settings.pomodoroMinutes,
+				shortBreakMinutes: settings.shortBreakMinutes,
+				longBreakMinutes: settings.longBreakMinutes,
+				startOnLaunch: settings.startOnLaunch,
+				autoStartNext: settings.autoStartNext,
+			},
+		}).catch(console.error);
 	});
 });
