@@ -8,8 +8,10 @@
     import Button from "./Button.svelte";
     import MaterialSymbolsSkipNextRounded from "~icons/material-symbols/skip-next-rounded";
     import MaterialSymbolsSettings from "~icons/material-symbols/settings";
+    import MaterialSymbolsBarChartRounded from "~icons/material-symbols/bar-chart-rounded";
     import TextButton from "./TextButton.svelte";
     import SettingsDialog from "./SettingsDialog.svelte";
+    import StatsDialog from "./StatsDialog.svelte";
     import { settings } from "./appSettings.svelte";
     import {
         getTimer,
@@ -27,6 +29,7 @@
 
     let settingsOpen = $state(false);
     const openSettings = () => (settingsOpen = true);
+    let statsOpen = $state(false);
 
     const formattedTime = $derived.by((): string => {
         if (!timer) return "--:--";
@@ -49,7 +52,11 @@
             // Cmd+, (Ctrl+, elsewhere) opens settings, like most apps.
             event.preventDefault();
             openSettings();
-        } else if (event.key === "Enter" && !settingsOpen) {
+        } else if (event.key.toLowerCase() === "i" && !settingsOpen) {
+            // Cmd+I (Ctrl+I elsewhere) opens stats ("insights").
+            event.preventDefault();
+            statsOpen = true;
+        } else if (event.key === "Enter" && !settingsOpen && !statsOpen) {
             // Cmd+Enter starts/pauses the timer from anywhere in the app,
             // without also submitting a focused form.
             event.preventDefault();
@@ -110,6 +117,11 @@
                 class="text-lg opacity-60 hover:opacity-100 transition-all"
             />
         </TextButton>
+        <TextButton onclick={() => (statsOpen = true)} title="Stats (⌘I)" aria-label="Stats" aria-keyshortcuts="Meta+I">
+            <MaterialSymbolsBarChartRounded
+                class="text-lg opacity-60 hover:opacity-100 transition-all"
+            />
+        </TextButton>
         <TextButton onclick={() => skipPhase().catch(console.error)} title="Skip to next phase" aria-label="Skip to next phase">
             <MaterialSymbolsSkipNextRounded
                 class="text-lg opacity-60 hover:opacity-100 transition-all"
@@ -121,3 +133,4 @@
 <svelte:window onkeydown={onWindowKeyDown} />
 
 <SettingsDialog bind:open={settingsOpen} />
+<StatsDialog bind:open={statsOpen} />

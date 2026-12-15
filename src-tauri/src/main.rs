@@ -16,6 +16,7 @@ use tauri::{
 
 mod calendar_watch;
 mod google;
+mod history;
 mod timer;
 
 // struct DiscordClientWrapper<'a> {
@@ -49,6 +50,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             google_connect,
             google_disconnect,
             take_calendar_changes,
+            history::get_history,
             timer::timer_get,
             timer::timer_toggle,
             timer::timer_set_phase,

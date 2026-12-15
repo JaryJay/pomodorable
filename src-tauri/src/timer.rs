@@ -383,6 +383,15 @@ pub fn complete_phase(app: &AppHandle, finished: bool) {
         notify(app, title, body, &sound);
     }
     if let Some(completed) = completed {
+        crate::history::record(
+            app,
+            &crate::history::HistoryEntry {
+                completed_at: completed.completed_at,
+                duration_ms: completed.duration_ms,
+                task_id: completed.task_id,
+                task_name: completed.task_name.clone(),
+            },
+        );
         let _ = app.emit("pomodoro-completed", completed);
     }
 }
