@@ -447,13 +447,6 @@
     "@tauri-apps/cli-win32-ia32-msvc" "2.13.1"
     "@tauri-apps/cli-win32-x64-msvc" "2.13.1"
 
-"@tauri-apps/plugin-global-shortcut@^2.4.1":
-  version "2.4.1"
-  resolved "https://registry.yarnpkg.com/@tauri-apps/plugin-global-shortcut/-/plugin-global-shortcut-2.4.1.tgz#b5d53b422217eacf53ad630c586a8c3a72cd7d0e"
-  integrity sha512-NVCoQ0ShDFncsj9f8iAzhRBTnsJj5sf60vOjcV6emeQHzmEFd6+RXH+fUHHuJAbEYP4mdT2vGlvVOG7tMr/e8g==
-  dependencies:
-    "@tauri-apps/api" "^2.12.0"
-
 "@tauri-apps/plugin-notification@^2.8.1":
   version "2.8.1"
   resolved "https://registry.yarnpkg.com/@tauri-apps/plugin-notification/-/plugin-notification-2.8.1.tgz#7c90843110982e4e0b8d8417d168f85c44356d12"

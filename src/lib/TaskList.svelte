@@ -1,7 +1,7 @@
 <script lang="ts">
     import { invoke } from "@tauri-apps/api/core";
     import { listen } from "@tauri-apps/api/event";
-    import { onMount } from "svelte";
+    import { onMount, tick } from "svelte";
     import TaskCard from "./TaskCard.svelte";
     import MaterialSymbolsAddRounded from "~icons/material-symbols/add-rounded";
     import type { CalendarChange, Task } from "./tasks";
@@ -22,6 +22,8 @@
     let toastTimer: ReturnType<typeof setTimeout> | undefined;
     /** Task order when a drag started, to record the reorder for undo. */
     let orderBeforeDrag: number[] = [];
+    let listElement: HTMLDivElement;
+    let addInput: HTMLInputElement;
 
     async function loadUserSettings() {
         try {
@@ -175,7 +177,40 @@
         );
     }
 
-    function deleteTask(index: number) {
+    /** Focuses the card at `index` after the DOM updates; past the end focuses "Add a task…". */
+    async function focusCard(index: number) {
+        await tick();
+        const cards = listElement.querySelectorAll<HTMLElement>("[data-task-card]");
+        if (cards.length === 0 || index >= cards.length) addInput.focus();
+        else cards[Math.max(0, index)]?.focus();
+    }
+
+    function moveTask(index: number, delta: -1 | 1, { focus = true }: { focus?: boolean } = {}) {
+        const target = index + delta;
+        if (target < 0 || target >= tasks.length) return;
+        const before = tasks.map((t) => t.id);
+        const reordered = [...tasks];
+        [reordered[index], reordered[target]] = [reordered[target], reordered[index]];
+        tasks = reordered;
+        const after = tasks.map((t) => t.id);
+        commit(
+            () => applyOrder(before),
+            () => applyOrder(after),
+        );
+        if (focus) focusCard(target);
+    }
+
+    function onAddInputKeyDown(event: KeyboardEvent) {
+        if (event.key === "ArrowUp" && newTaskName === "" && tasks.length > 0) {
+            event.preventDefault();
+            focusCard(tasks.length - 1);
+        } else if (event.key === "Escape" && newTaskName !== "") {
+            event.preventDefault();
+            newTaskName = "";
+        }
+    }
+
+    function deleteTask(index: number, { keyboard }: { keyboard: boolean }) {
         const snapshot = $state.snapshot(tasks[index]) as Task;
         removeTask(snapshot.id);
         commit(
@@ -186,6 +221,9 @@
         recentlyDeletedName = snapshot.name;
         clearTimeout(toastTimer);
         toastTimer = setTimeout(() => (recentlyDeletedName = null), UNDO_TOAST_MS);
+
+        // Keep keyboard users on the list: focus the task that took its place.
+        if (keyboard) focusCard(Math.min(index, tasks.length - 1));
     }
 
     function updateTask(id: number, patch: Partial<Task>) {
@@ -227,7 +265,38 @@
         if (history.redo()) save();
     }
 
+    /** True if a key press belongs to a text field with text in it, or to a dialog. */
+    function belongsElsewhere(target: EventTarget | null): boolean {
+        if (target instanceof Element && target.closest('[role="dialog"]')) return true;
+        return (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) && target.value !== "";
+    }
+
     function onWindowKeyDown(event: KeyboardEvent) {
+        // Cmd+N (Ctrl+N elsewhere) from anywhere, or plain N with nothing focused: new task.
+        const noFocus = event.target === document.body || event.target === document.documentElement;
+        const plain = !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey;
+        const isNewTask =
+            event.key.toLowerCase() === "n" &&
+            (((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey) || (plain && noFocus));
+        if (isNewTask) {
+            if (event.target instanceof Element && event.target.closest('[role="dialog"]')) return;
+            event.preventDefault();
+            addInput.focus();
+            return;
+        }
+
+        // Option+Up/Down (Alt elsewhere) moves the current task, like moving a line in VS Code.
+        // A focused card handles this itself; this covers the current task when it isn't focused.
+        const isArrow = event.key === "ArrowUp" || event.key === "ArrowDown";
+        if (isArrow && event.altKey && !event.metaKey && !event.ctrlKey && !event.shiftKey) {
+            if (event.defaultPrevented || belongsElsewhere(event.target) || !currentTask) return;
+            const index = tasks.findIndex((t) => t.id === currentTask?.id);
+            if (index === -1) return;
+            event.preventDefault();
+            moveTask(index, event.key === "ArrowUp" ? -1 : 1, { focus: false });
+            return;
+        }
+
         if (!(event.metaKey || event.ctrlKey) || event.altKey) return;
         const key = event.key.toLowerCase();
         const isUndo = key === "z" && !event.shiftKey;
@@ -235,10 +304,7 @@
         if (!isUndo && !isRedo) return;
 
         // Leave text undo to text fields that have text in them.
-        const target = event.target;
-        if ((target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) && target.value !== "") {
-            return;
-        }
+        if (belongsElsewhere(event.target)) return;
         event.preventDefault();
         if (isUndo) undo();
         else redo();
@@ -273,6 +339,7 @@
         <h2 class="text-lg">Task List</h2>
     </div>
     <div
+        bind:this={listElement}
         class="space-y-2"
         role="list"
         ondragover={(event) => event.preventDefault()}
@@ -286,7 +353,10 @@
                 onselect={() => (currentTask = task)}
                 onupdate={(patch) => updateTask(task.id, patch)}
                 onchange={save}
-                ondelete={() => deleteTask(i)}
+                ondelete={(options) => deleteTask(i, options)}
+                onfocusmove={(delta) => focusCard(i + delta)}
+                onmove={(delta) => moveTask(i, delta)}
+                onexit={() => addInput.focus()}
                 ondragstart={() => onDragStart(i)}
                 ondragend={onDragEnd}
                 ondragover={() => onDragOver(i)}
@@ -300,9 +370,12 @@
     >
         <MaterialSymbolsAddRounded class="text-xl text-white/60 shrink-0" />
         <input
+            bind:this={addInput}
             bind:value={newTaskName}
-            placeholder="Add a task…"
+            onkeydown={onAddInputKeyDown}
+            placeholder="Add a task…  (⌘N)"
             aria-label="New task name"
+            aria-keyshortcuts="Meta+N N"
             class="min-w-0 grow bg-transparent outline-hidden placeholder:text-white/50"
         />
     </form>

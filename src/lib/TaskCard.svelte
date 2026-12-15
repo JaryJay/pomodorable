@@ -17,6 +17,9 @@
 		onupdate,
 		onchange,
 		ondelete,
+		onfocusmove,
+		onmove,
+		onexit,
 		ondragstart,
 		ondragend,
 		ondragover,
@@ -30,13 +33,21 @@
 		onupdate?: (patch: Partial<Task>) => void;
 		/** The task was changed in place and should be saved (not undoable). */
 		onchange?: () => void;
-		ondelete?: () => void;
+		/** `keyboard` is true when the delete came from a key press, so focus should move on. */
+		ondelete?: (options: { keyboard: boolean }) => void;
+		/** Move keyboard focus to the previous (-1) or next (+1) task. */
+		onfocusmove?: (delta: -1 | 1) => void;
+		/** Move this task up (-1) or down (+1) in the list. */
+		onmove?: (delta: -1 | 1) => void;
+		/** Esc on the card: leave the list for the "Add a task…" field. */
+		onexit?: () => void;
 		ondragstart?: (event: DragEvent) => void;
 		ondragend?: (event: DragEvent) => void;
 		ondragover?: (event: DragEvent) => void;
 	} = $props();
 
 	let card: HTMLDivElement;
+	let nameInput: HTMLInputElement;
 
 	function onDragStart(event: DragEvent) {
 		const rect = card.getBoundingClientRect();
@@ -60,11 +71,55 @@
 
 	function onNameKeyDown(event: KeyboardEvent & { currentTarget: HTMLInputElement }) {
 		if (event.key === "Enter") {
-			event.currentTarget.blur(); // commits via onblur
+			card.focus(); // leaving the input commits via onblur
 		} else if (event.key === "Escape") {
 			event.currentTarget.value = task.name;
-			event.currentTarget.blur();
+			card.focus();
 		}
+	}
+
+	function startRename() {
+		nameInput.focus();
+		nameInput.select();
+	}
+
+	/** Shortcuts while the card itself (not one of its controls) has focus. */
+	function onCardKeyDown(event: KeyboardEvent) {
+		if (event.target !== card || event.metaKey || event.ctrlKey) return;
+		switch (event.key) {
+			case " ":
+				toggleDone();
+				break;
+			case "+":
+			case "=":
+				increment();
+				break;
+			case "-":
+			case "_":
+				decrement();
+				break;
+			case "Backspace":
+			case "Delete":
+				ondelete?.({ keyboard: true });
+				break;
+			case "Enter":
+				startRename();
+				break;
+			case "Escape":
+				onexit?.();
+				break;
+			case "ArrowUp":
+				if (event.altKey) onmove?.(-1);
+				else onfocusmove?.(-1);
+				break;
+			case "ArrowDown":
+				if (event.altKey) onmove?.(1);
+				else onfocusmove?.(1);
+				break;
+			default:
+				return;
+		}
+		event.preventDefault();
 	}
 
 	async function openCalendarEvent() {
@@ -97,12 +152,18 @@
 	const revealOnHover = "opacity-0 group-hover:opacity-100 focus-visible:opacity-100";
 </script>
 
-<!-- Clicking or focusing anywhere on the card selects it; keyboard users get there via focus. -->
-<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
+<!-- The card is one keyboard stop with its own shortcuts (see onCardKeyDown); clicking or
+     focusing it selects it. Inner controls are left out of the tab order. -->
+<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions, a11y_no_noninteractive_tabindex -->
 <div
 	bind:this={card}
 	role="listitem"
-	class="group flex items-center gap-2 p-3 pl-1 rounded-md bg-indigo-300/40 border border-indigo-200/40 bg-clip-padding backdrop-blur-[2px] shadow-lg transition-all {selected
+	tabindex="0"
+	data-task-card
+	aria-label="{task.name}{task.done ? ', done' : ''}"
+	aria-keyshortcuts="Space Enter Escape Backspace + - ArrowUp ArrowDown Alt+ArrowUp Alt+ArrowDown"
+	onkeydown={onCardKeyDown}
+	class="group flex items-center gap-2 p-3 pl-1 rounded-md bg-indigo-300/40 border border-indigo-200/40 bg-clip-padding backdrop-blur-[2px] shadow-lg transition-all outline-hidden focus-visible:ring-2 focus-visible:ring-white/80 {selected
 		? 'border-l-4 border-l-white'
 		: ''}"
 	class:opacity-30={dragged}
@@ -121,7 +182,7 @@
 		<MaterialSymbolsDragIndicator class="text-lg opacity-60 hover:opacity-100 transition-all" />
 	</div>
 
-	<button onclick={toggleDone} aria-label={task.done ? "Mark as not done" : "Mark as done"} class="shrink-0">
+	<button onclick={toggleDone} tabindex="-1" aria-label={task.done ? "Mark as not done" : "Mark as done"} class="shrink-0">
 		<MaterialSymbolsCheckCircleRounded
 			class="text-2xl hover:scale-110 transition-all {task.done
 				? 'text-white hover:text-white/95'
@@ -130,6 +191,8 @@
 	</button>
 
 	<input
+		bind:this={nameInput}
+		tabindex="-1"
 		value={task.name}
 		onblur={(event) => commitName(event.currentTarget)}
 		onkeydown={onNameKeyDown}
@@ -142,6 +205,7 @@
 	{#if task.calendarEventId}
 		<button
 			onclick={openCalendarEvent}
+			tabindex="-1"
 			title="Synced with Google Calendar — open event"
 			aria-label="Open event in Google Calendar"
 			class="inline-flex shrink-0 rounded-full p-0.5 text-white/60 hover:text-white hover:bg-white/15 transition-all"
@@ -151,7 +215,7 @@
 	{/if}
 
 	<div class="flex items-center gap-0.5 shrink-0">
-		<button onclick={decrement} aria-label="Decrease estimate" title="Decrease estimate" class="{iconButton} {revealOnHover}">
+		<button onclick={decrement} tabindex="-1" aria-label="Decrease estimate" title="Decrease estimate" class="{iconButton} {revealOnHover}">
 			<MaterialSymbolsRemoveRounded class="text-base" />
 		</button>
 		<span
@@ -169,7 +233,7 @@
 				</span>
 			{/if}
 		</span>
-		<button onclick={increment} aria-label="Increase estimate" title="Increase estimate" class="{iconButton} {revealOnHover}">
+		<button onclick={increment} tabindex="-1" aria-label="Increase estimate" title="Increase estimate" class="{iconButton} {revealOnHover}">
 			<MaterialSymbolsAddRounded class="text-base" />
 		</button>
 	</div>
@@ -177,8 +241,9 @@
 	<button
 		onclick={(event) => {
 			event.stopPropagation(); // don't select a task that's being deleted
-			ondelete?.();
+			ondelete?.({ keyboard: false });
 		}}
+		tabindex="-1"
 		aria-label="Delete task"
 		title="Delete task"
 		class="{iconButton} {revealOnHover} shrink-0"

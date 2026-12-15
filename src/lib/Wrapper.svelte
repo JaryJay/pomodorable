@@ -1,28 +1,6 @@
 <script lang="ts">
-    import { onMount } from "svelte";
     import TaskList from "./TaskList.svelte";
     import Timer from "./Timer.svelte";
-    import {
-        isRegistered,
-        register,
-        unregister,
-    } from "@tauri-apps/plugin-global-shortcut";
-
-    const SHORTCUT = "CommandOrControl+Alt+Shift+P";
-
-    onMount(() => {
-        (async () => {
-            if (await isRegistered(SHORTCUT)) await unregister(SHORTCUT);
-            await register(SHORTCUT, (event) => {
-                if (event.state === "Pressed") console.log("Shortcut triggered");
-            });
-            console.log("Registered shortcut.");
-        })().catch(console.error);
-
-        return () => {
-            unregister(SHORTCUT).catch(console.error);
-        };
-    });
 </script>
 
 <div
