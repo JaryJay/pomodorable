@@ -43,7 +43,8 @@
 		/** Move keyboard focus to the previous (-1) or next (+1) task. */
 		onfocusmove?: (delta: -1 | 1) => void;
 		/** Move this task up (-1) or down (+1) in the list. */
-		onmove?: (delta: -1 | 1) => void;
+		/** Moves the task by `delta` places; ±Infinity moves it to the top or bottom. */
+		onmove?: (delta: number) => void;
 		/** Esc on the card: leave the list for the "Add a task…" field. */
 		onexit?: () => void;
 		ondragstart?: (event: DragEvent) => void;
@@ -130,11 +131,12 @@
 		else if (matches(event, "exit")) onexit?.();
 		else if ((i = matchIndex(event, "focus")) !== -1) onfocusmove?.(up(i));
 		else if ((i = matchIndex(event, "move")) !== -1) onmove?.(up(i));
+		else if ((i = matchIndex(event, "moveToEdge")) !== -1) onmove?.(up(i) * Infinity);
 		else return;
 		event.preventDefault();
 	}
 
-	const cardShortcuts = ariaKeys("complete", "rename", "notes", "estimate", "delete", "focus", "move", "exit");
+	const cardShortcuts = ariaKeys("complete", "rename", "notes", "estimate", "delete", "focus", "move", "moveToEdge", "exit");
 
 	async function openCalendarEvent() {
 		try {

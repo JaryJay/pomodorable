@@ -204,12 +204,13 @@
         else cards[Math.max(0, index)]?.focus();
     }
 
-    function moveTask(index: number, delta: -1 | 1, { focus = true }: { focus?: boolean } = {}) {
-        const target = index + delta;
-        if (target < 0 || target >= tasks.length) return;
+    /** Moves a task by `delta` places, undoably; ±Infinity moves it to the top or bottom. */
+    function moveTask(index: number, delta: number, { focus = true }: { focus?: boolean } = {}) {
+        const target = Math.max(0, Math.min(tasks.length - 1, index + delta));
+        if (target === index) return;
         const before = tasks.map((t) => t.id);
         const reordered = [...tasks];
-        [reordered[index], reordered[target]] = [reordered[target], reordered[index]];
+        reordered.splice(target, 0, ...reordered.splice(index, 1));
         tasks = reordered;
         const after = tasks.map((t) => t.id);
         commit(
