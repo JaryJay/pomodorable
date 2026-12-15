@@ -4,7 +4,7 @@
     import { onMount, tick } from "svelte";
     import TaskCard from "./TaskCard.svelte";
     import MaterialSymbolsAddRounded from "~icons/material-symbols/add-rounded";
-    import type { CalendarChange, Task } from "./tasks";
+    import { parseTaskText, type CalendarChange, type Task } from "./tasks";
     import type { PomodoroCompleted } from "./timer";
     import { settings } from "./appSettings.svelte";
     import { History } from "./history";
@@ -176,13 +176,12 @@
     /** Adds the typed task: its first line is the name, any further lines its notes. */
     function addTaskFromInput(event: SubmitEvent) {
         event.preventDefault();
-        const [firstLine, ...rest] = newTaskName.trim().split("\n");
-        const name = firstLine.trim();
+        const { name, description } = parseTaskText(newTaskName);
         if (!name) return;
         const task: Task = {
             id: Date.now(),
             name,
-            description: rest.join("\n").replace(/^\s*\n/, "").trimEnd(),
+            description,
             estimatedPomodoros: null,
             completedPomodoros: 0,
             done: false,

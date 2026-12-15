@@ -8,7 +8,7 @@
 
 export const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.userAgent);
 
-export type Scope = "anywhere" | "task" | "add";
+export type Scope = "anywhere" | "task" | "add" | "edit";
 
 export interface Shortcut {
 	/** Shown in the cheat sheet. Pairs like "Move up / down" match their keys in order. */
@@ -31,8 +31,7 @@ export const shortcuts = {
 
 	// On a focused task
 	complete: { scope: "task", action: "Complete it", keys: ["Space"] },
-	rename: { scope: "task", action: "Rename (↵ saves, Esc cancels)", keys: ["Enter"] },
-	notes: { scope: "task", action: "Notes (Esc closes)", keys: ["Shift+Enter"] },
+	edit: { scope: "task", action: "Edit its name and notes", keys: ["Enter"] },
 	estimate: { scope: "task", action: "Raise / lower the estimate", keys: ["+", "-"], aliases: ["=", "_"] },
 	delete: { scope: "task", action: "Delete it", keys: ["Backspace"], aliases: ["Delete"] },
 	focus: { scope: "task", action: "Previous / next task", keys: ["ArrowUp", "ArrowDown"] },
@@ -45,6 +44,11 @@ export const shortcuts = {
 	newLine: { scope: "add", action: "New line (lines after the first become notes)", keys: ["Shift+Enter"] },
 	clear: { scope: "add", action: "Clear the text", keys: ["Escape"] },
 	toLastTask: { scope: "add", action: "Go to the last task (when empty)", keys: ["ArrowUp"] },
+
+	// Editing a task
+	saveEdit: { scope: "edit", action: "Save", keys: ["Enter"] },
+	editNewLine: { scope: "edit", action: "New line (lines after the first are notes)", keys: ["Shift+Enter"] },
+	cancelEdit: { scope: "edit", action: "Cancel", keys: ["Escape"] },
 } satisfies Record<string, Shortcut>;
 
 export type ShortcutId = keyof typeof shortcuts;
@@ -53,6 +57,7 @@ export const scopes: { scope: Scope; title: string }[] = [
 	{ scope: "anywhere", title: "Anywhere" },
 	{ scope: "task", title: "On a focused task" },
 	{ scope: "add", title: "In “Add a task…”" },
+	{ scope: "edit", title: "Editing a task" },
 ];
 
 interface Combo {

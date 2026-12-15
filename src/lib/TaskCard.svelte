@@ -2,7 +2,7 @@
 	import { tick } from "svelte";
 	import { ariaKeys, matches, matchIndex } from "./shortcuts";
 	import { invoke } from "@tauri-apps/api/core";
-	import type { Task } from "./tasks";
+	import { parseTaskText, taskText, type Task } from "./tasks";
 	import MaterialSymbolsDragIndicator from "~icons/material-symbols/drag-indicator";
 	import MaterialSymbolsCheckCircleRounded from "~icons/material-symbols/check-circle-rounded";
 	import MaterialSymbolsEventOutline from "~icons/material-symbols/event-outline";
@@ -10,7 +10,6 @@
 	import MaterialSymbolsAddRounded from "~icons/material-symbols/add-rounded";
 	import MaterialSymbolsRemoveRounded from "~icons/material-symbols/remove-rounded";
 	import MaterialSymbolsTimerOutline from "~icons/material-symbols/timer-outline";
-	import MaterialSymbolsNotesRounded from "~icons/material-symbols/notes-rounded";
 
 	let {
 		task = $bindable(),
@@ -31,7 +30,6 @@
 		/** The top task: the one pomodoros count toward. */
 		current: boolean;
 		dragged?: boolean;
-		/** The user clicked or focused the card. */
 		/** The user edited the task (undoable). The parent applies the patch. */
 		onupdate?: (patch: Partial<Task>) => void;
 		/** The task was changed in place and should be saved (not undoable). */
@@ -42,7 +40,6 @@
 		oncomplete?: (options: { keyboard: boolean }) => void;
 		/** Move keyboard focus to the previous (-1) or next (+1) task. */
 		onfocusmove?: (delta: -1 | 1) => void;
-		/** Move this task up (-1) or down (+1) in the list. */
 		/** Moves the task by `delta` places; ±Infinity moves it to the top or bottom. */
 		onmove?: (delta: number) => void;
 		/** Esc on the card: leave the list for the "Add a task…" field. */
@@ -53,33 +50,45 @@
 	} = $props();
 
 	let card: HTMLDivElement;
-	let nameInput: HTMLInputElement;
-	let notesInput: HTMLTextAreaElement | undefined = $state();
-	let notesOpen = $state(false);
-	const hasNotes = $derived(!!task.description?.trim());
-	const notesPreview = $derived(task.description?.trim().split("\n")[0] ?? "");
+	let editor: HTMLTextAreaElement | undefined = $state();
+	/** The text being edited (name, then notes), or null when not editing. */
+	let editText: string | null = $state(null);
+	const notesPreview = $derived(task.description?.trim() ?? "");
 
-	async function openNotes() {
-		notesOpen = true;
+	/** Opens the editor: `name` selects the name, `end` puts the caret after the notes. */
+	async function startEdit(caret: "name" | "end") {
+		editText = taskText(task);
 		await tick();
-		notesInput?.focus();
+		if (!editor) return;
+		editor.focus();
+		if (caret === "name") editor.setSelectionRange(0, task.name.length);
+		else editor.setSelectionRange(editor.value.length, editor.value.length);
 	}
 
-	function commitNotes(textarea: HTMLTextAreaElement) {
-		const description = textarea.value.replace(/\s+$/, "");
-		if (description !== (task.description ?? "")) onupdate?.({ description });
+	/**
+	 * Closes the editor, saving unless cancelled. A blank name keeps the old one.
+	 * Called directly, since a removed textarea doesn't reliably fire blur.
+	 */
+	function finishEdit({ save }: { save: boolean }) {
+		if (editText === null) return;
+		const { name, description } = parseTaskText(editText);
+		editText = null;
+		if (!save) return;
+		const patch: Partial<Task> = {};
+		if (name && name !== task.name) patch.name = name;
+		if (description !== (task.description ?? "")) patch.description = description;
+		if (Object.keys(patch).length > 0) onupdate?.(patch); // one undo step for both
 	}
 
-	/** Saves and hides the notes. (A removed textarea doesn't reliably fire blur.) */
-	function closeNotes() {
-		if (notesInput) commitNotes(notesInput);
-		notesOpen = false;
-	}
-
-	function onNotesKeyDown(event: KeyboardEvent) {
-		if (event.key === "Escape") {
+	function onEditorKeyDown(event: KeyboardEvent) {
+		// Shift+Enter (editNewLine) is left to the textarea.
+		if (matches(event, "saveEdit") && !event.isComposing) {
 			event.preventDefault();
-			closeNotes();
+			finishEdit({ save: true });
+			card.focus();
+		} else if (matches(event, "cancelEdit")) {
+			event.preventDefault();
+			finishEdit({ save: false });
 			card.focus();
 		}
 	}
@@ -95,29 +104,6 @@
 		ondragover?.(event);
 	}
 
-	function commitName(input: HTMLInputElement) {
-		const name = input.value.trim();
-		if (!name) {
-			input.value = task.name;
-		} else if (name !== task.name) {
-			onupdate?.({ name });
-		}
-	}
-
-	function onNameKeyDown(event: KeyboardEvent & { currentTarget: HTMLInputElement }) {
-		if (event.key === "Enter") {
-			card.focus(); // leaving the input commits via onblur
-		} else if (event.key === "Escape") {
-			event.currentTarget.value = task.name;
-			card.focus();
-		}
-	}
-
-	function startRename() {
-		nameInput.focus();
-		nameInput.select();
-	}
-
 	/** Shortcuts while the card itself (not one of its controls) has focus. */
 	function onCardKeyDown(event: KeyboardEvent) {
 		if (event.target !== card) return;
@@ -126,8 +112,7 @@
 		if (matches(event, "complete")) oncomplete?.({ keyboard: true });
 		else if ((i = matchIndex(event, "estimate")) !== -1) (i === 0 ? increment : decrement)();
 		else if (matches(event, "delete")) ondelete?.({ keyboard: true });
-		else if (matches(event, "notes")) openNotes();
-		else if (matches(event, "rename")) startRename();
+		else if (matches(event, "edit")) startEdit("name");
 		else if (matches(event, "exit")) onexit?.();
 		else if ((i = matchIndex(event, "focus")) !== -1) onfocusmove?.(up(i));
 		else if ((i = matchIndex(event, "move")) !== -1) onmove?.(up(i));
@@ -136,7 +121,7 @@
 		event.preventDefault();
 	}
 
-	const cardShortcuts = ariaKeys("complete", "rename", "notes", "estimate", "delete", "focus", "move", "moveToEdge", "exit");
+	const cardShortcuts = ariaKeys("complete", "edit", "estimate", "delete", "focus", "move", "moveToEdge", "exit");
 
 	async function openCalendarEvent() {
 		try {
@@ -211,22 +196,28 @@
 		/>
 	</button>
 
-	<div class="min-w-0 grow flex flex-col">
-		<input
-			bind:this={nameInput}
-			tabindex="-1"
-			value={task.name}
-			onblur={(event) => commitName(event.currentTarget)}
-			onkeydown={onNameKeyDown}
-			aria-label="Task name"
-			class="min-w-0 bg-transparent outline-hidden rounded-xs px-1 -mx-1 cursor-text focus:bg-black/15 {current
-				? 'font-semibold'
-				: ''}"
-		/>
-		{#if hasNotes && !notesOpen}
-			<span class="truncate text-xs text-white/60">{notesPreview}</span>
-		{/if}
-	</div>
+	{#if editText !== null}
+		<!-- One box for both: the first line is the name, later lines the notes. -->
+		<textarea
+			bind:this={editor}
+			bind:value={editText}
+			rows={editText.split("\n").length}
+			onblur={() => finishEdit({ save: true })}
+			onkeydown={onEditorKeyDown}
+			aria-label="Task name, then notes on later lines"
+			aria-keyshortcuts={ariaKeys("saveEdit", "editNewLine", "cancelEdit")}
+			class="min-w-0 grow resize-none bg-black/15 outline-hidden rounded-xs px-1 -mx-1"
+		></textarea>
+	{:else}
+		<!-- Clicking the text edits it; the card's Enter shortcut does the same. -->
+		<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+		<div class="min-w-0 grow flex flex-col cursor-text" onclick={() => startEdit("end")}>
+			<span class="truncate {current ? 'font-semibold' : ''}">{task.name}</span>
+			{#if notesPreview}
+				<span class="line-clamp-2 whitespace-pre-line text-xs text-white/60">{notesPreview}</span>
+			{/if}
+		</div>
+	{/if}
 
 	{#if task.calendarEventId}
 		<button
@@ -239,17 +230,6 @@
 			<MaterialSymbolsEventOutline class="text-base" />
 		</button>
 	{/if}
-
-	<button
-		onclick={() => (notesOpen ? closeNotes() : openNotes())}
-		tabindex="-1"
-		title={notesOpen ? "Hide notes" : hasNotes ? "Show notes (Shift+Enter)" : "Add notes (Shift+Enter)"}
-		aria-label={notesOpen ? "Hide notes" : "Notes"}
-		aria-expanded={notesOpen}
-		class="{iconButton} shrink-0 {hasNotes || notesOpen ? '' : revealOnHover}"
-	>
-		<MaterialSymbolsNotesRounded class="text-base" />
-	</button>
 
 	<div class="flex items-center gap-0.5 shrink-0">
 		<button onclick={decrement} tabindex="-1" aria-label="Decrease estimate" title="Decrease estimate" class="{iconButton} {revealOnHover}">
@@ -289,21 +269,4 @@
 	</button>
 	</div>
 
-	{#if notesOpen}
-		<!-- Spacers match the drag handle and check button, so notes line up with the name. -->
-		<div class="flex gap-2">
-			<span class="w-[1.125rem] shrink-0" aria-hidden="true"></span>
-			<span class="w-6 shrink-0" aria-hidden="true"></span>
-			<textarea
-				bind:this={notesInput}
-				value={task.description ?? ""}
-				onblur={(event) => commitNotes(event.currentTarget)}
-				onkeydown={onNotesKeyDown}
-				placeholder="Notes…"
-				aria-label="Notes for {task.name}"
-				rows="3"
-				class="min-w-0 grow -mx-1 px-1 py-1 resize-y rounded-xs bg-black/15 text-sm outline-hidden placeholder:text-white/40 focus:bg-black/25"
-			></textarea>
-		</div>
-	{/if}
 </div>
