@@ -16,8 +16,17 @@ const HISTORY_FILE: &str = "history.jsonl";
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct HistoryEntry {
+    /// Unique per pomodoro (missing in entries from before it was added).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_at: Option<DateTime<Utc>>,
     pub completed_at: DateTime<Utc>,
+    /// Focused time, overtime included.
     pub duration_ms: i64,
+    /// How much of it was overtime.
+    #[serde(default)]
+    pub overtime_ms: i64,
     pub task_id: Option<i64>,
     pub task_name: Option<String>,
 }

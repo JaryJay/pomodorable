@@ -17,6 +17,8 @@ export interface Settings {
 	showInMenuBar: boolean;
 	/** Show the current pomodoro on Discord (off by default: task names become public). */
 	discordPresence: boolean;
+	/** When a pomodoro's time is up, keep counting until "Take break". */
+	allowOvertime: boolean;
 	/** Phase lengths, in minutes. */
 	pomodoroMinutes: number;
 	shortBreakMinutes: number;
@@ -35,6 +37,7 @@ const defaults: Settings = {
 	soundVolume: 1,
 	showInMenuBar: true,
 	discordPresence: false,
+	allowOvertime: false,
 	pomodoroMinutes: 25,
 	shortBreakMinutes: 6.5,
 	longBreakMinutes: 12,
@@ -86,6 +89,7 @@ $effect.root(() => {
 				soundVolume: settings.soundVolume,
 				showInMenuBar: settings.showInMenuBar,
 				discordPresence: settings.discordPresence,
+				allowOvertime: settings.allowOvertime,
 			},
 		}).catch(console.error);
 	});

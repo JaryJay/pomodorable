@@ -51,6 +51,9 @@ pub struct TimerConfig {
     pub show_in_menu_bar: bool,
     /// Show the current pomodoro on Discord (Rich Presence).
     pub discord_presence: bool,
+    /// When a pomodoro's time is up, keep counting (overtime) until "Take break".
+    #[serde(default)]
+    pub allow_overtime: bool,
 }
 
 fn default_volume() -> f64 {
@@ -73,6 +76,7 @@ impl Default for TimerConfig {
             sound_volume: default_volume(),
             show_in_menu_bar: true,
             discord_presence: false,
+            allow_overtime: false,
         }
     }
 }
@@ -110,6 +114,12 @@ struct TimerState {
     /// During a break: the task of the pomodoro before it.
     #[serde(default)]
     break_from: Option<CurrentTask>,
+    /// When the current phase was first started (pauses don't change it).
+    #[serde(default)]
+    started_at: Option<DateTime<Utc>>,
+    /// Whether this pomodoro's "time's up" was already announced (it's in overtime).
+    #[serde(default)]
+    overtime_notified: bool,
 }
 
 impl TimerState {
@@ -122,6 +132,8 @@ impl TimerState {
             config,
             current_task: None,
             break_from: None,
+            started_at: None,
+            overtime_notified: false,
         }
     }
 
@@ -129,16 +141,40 @@ impl TimerState {
         self.ends_at.is_some()
     }
 
+    /// Time left in the phase. Negative in overtime: how far past the end it is.
     fn remaining_ms(&self, now: DateTime<Utc>) -> i64 {
-        match self.ends_at {
-            Some(end) => (end - now).num_milliseconds().max(0),
+        let remaining = match self.ends_at {
+            Some(end) => (end - now).num_milliseconds(),
             None => self.remaining_ms,
+        };
+        if self.overtime_allowed() {
+            remaining
+        } else {
+            remaining.max(0)
+        }
+    }
+
+    /// Whether this phase may run past its end: pomodoros, with the setting on.
+    fn overtime_allowed(&self) -> bool {
+        self.phase == Phase::Pomodoro && self.config.allow_overtime
+    }
+
+    /// How far past its end the pomodoro is (0 if it isn't). Measured from the
+    /// end itself, so turning the setting off mid-overtime still credits it.
+    fn overtime_ms(&self, now: DateTime<Utc>) -> i64 {
+        if self.phase != Phase::Pomodoro {
+            return 0;
+        }
+        match self.ends_at {
+            Some(end) => (now - end).num_milliseconds().max(0),
+            None => (-self.remaining_ms).max(0),
         }
     }
 
     fn start(&mut self, now: DateTime<Utc>) {
         if self.ends_at.is_none() {
             self.ends_at = Some(now + chrono::Duration::milliseconds(self.remaining_ms));
+            self.started_at.get_or_insert(now);
         }
     }
 
@@ -161,6 +197,25 @@ impl TimerState {
         self.phase = phase;
         self.remaining_ms = self.config.duration_ms(phase);
         self.ends_at = run.then(|| now + chrono::Duration::milliseconds(self.remaining_ms));
+        self.started_at = run.then_some(now);
+        self.overtime_notified = false;
+    }
+
+    /// What the timer should do now that `now` has come: nothing, finish the
+    /// phase, or announce that a pomodoro has gone into overtime.
+    fn due(&self, now: DateTime<Utc>) -> Due {
+        match self.ends_at {
+            Some(end) if now >= end => {
+                if !self.overtime_allowed() {
+                    Due::Finish
+                } else if !self.overtime_notified {
+                    Due::StartOvertime
+                } else {
+                    Due::Nothing
+                }
+            }
+            _ => Due::Nothing,
+        }
     }
 
     fn next_phase(&self) -> Phase {
@@ -211,8 +266,13 @@ impl TimerState {
         if !self.running() && remaining == self.config.duration_ms(self.phase) {
             return None;
         }
-        let seconds = (remaining + 999) / 1000; // round up, like the main display
-        let time = format!("{:02}:{:02}", seconds / 60, seconds % 60);
+        let time = if remaining < 0 {
+            let seconds = -remaining / 1000; // overtime counts up in whole seconds
+            format!("+{:02}:{:02}", seconds / 60, seconds % 60)
+        } else {
+            let seconds = (remaining + 999) / 1000; // round up, like the main display
+            format!("{:02}:{:02}", seconds / 60, seconds % 60)
+        };
         let mut title = String::new();
         if !self.running() {
             title.push_str("⏸ ");
@@ -230,10 +290,17 @@ impl TimerState {
             return None;
         }
         let ends_at_ms = Some(self.ends_at?.timestamp_millis()); // nothing while paused
+        let overtime = self.overtime_notified && self.phase == Phase::Pomodoro;
         Some(match self.phase {
             Phase::Pomodoro => crate::discord::Presence {
                 details: with_task("Focusing", "on", self.current_task.as_ref()),
-                state: format!("Pomodoro #{}", self.pomodoro_number),
+                state: if overtime {
+                    format!("Pomodoro #{} · overtime", self.pomodoro_number)
+                } else {
+                    format!("Pomodoro #{}", self.pomodoro_number)
+                },
+                // In overtime, count up from when the pomodoro's time ran out.
+                since_ms: overtime.then_some(ends_at_ms).flatten(),
                 ends_at_ms,
             },
             Phase::ShortBreak | Phase::LongBreak => crate::discord::Presence {
@@ -244,6 +311,7 @@ impl TimerState {
                 ),
                 state: format!("After pomodoro #{}", self.pomodoro_number),
                 ends_at_ms,
+                since_ms: None,
             },
         })
     }
@@ -252,12 +320,34 @@ impl TimerState {
     fn configure(&mut self, config: TimerConfig, now: DateTime<Utc>) {
         let elapsed = self.config.duration_ms(self.phase) - self.remaining_ms(now);
         self.config = config;
-        let remaining = (self.config.duration_ms(self.phase) - elapsed).max(0);
+        // May be negative (past the end): overtime keeps counting, and otherwise
+        // the next tick finishes the phase, crediting any overtime so far.
+        let remaining = self.config.duration_ms(self.phase) - elapsed;
         match self.ends_at {
             Some(_) => self.ends_at = Some(now + chrono::Duration::milliseconds(remaining)),
             None => self.remaining_ms = remaining,
         }
     }
+}
+
+/// What `TimerState::due` says to do on a tick.
+#[derive(Debug, PartialEq)]
+enum Due {
+    Nothing,
+    Finish,
+    StartOvertime,
+}
+
+/// How a phase ended.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Ending {
+    /// Its time ran out: counts, with a sound and notification.
+    Finished,
+    /// Skipped: doesn't count, no notification.
+    Skipped,
+    /// "Take break" in overtime: counts (overtime included) and starts the break
+    /// right away; no notification, since you asked for it.
+    TookBreak,
 }
 
 /// What the frontend renders.
@@ -269,19 +359,27 @@ pub struct TimerSnapshot {
     running: bool,
     /// Milliseconds since the epoch when the phase ends, while running.
     ends_at: Option<i64>,
+    /// Negative in overtime.
     remaining_ms: i64,
     duration_ms: i64,
     current_task_id: Option<i64>,
+    /// Whether this phase may run past its end (a pomodoro with overtime on).
+    overtime_allowed: bool,
 }
 
 /// Sent when a pomodoro runs to completion (not when skipped).
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct PomodoroCompleted {
+    /// Unique, so a pomodoro is never counted twice (e.g. once synced).
+    pub id: String,
     pub task_id: Option<i64>,
     pub task_name: Option<String>,
+    pub started_at: Option<DateTime<Utc>>,
     pub completed_at: DateTime<Utc>,
+    /// Focused time: the pomodoro's length plus any overtime.
     pub duration_ms: i64,
+    pub overtime_ms: i64,
 }
 
 pub struct Timer {
@@ -357,6 +455,7 @@ impl Timer {
             remaining_ms: state.remaining_ms(now),
             duration_ms: state.config.duration_ms(state.phase),
             current_task_id: state.current_task.as_ref().map(|t| t.id),
+            overtime_allowed: state.overtime_allowed(),
         }
     }
 
@@ -383,16 +482,27 @@ impl Timer {
         self.refresh_menu_bar(app);
     }
 
-    /// Moves to the next phase if the current one's time is up.
+    /// Moves to the next phase if the current one's time is up, or announces overtime.
     fn tick(&self, app: &AppHandle) {
-        let finished = {
-            let state = self.state.lock().unwrap();
-            matches!(state.ends_at, Some(end) if Utc::now() >= end)
-        };
-        if finished {
-            complete_phase(app, true);
+        let due = self.state.lock().unwrap().due(Utc::now());
+        match due {
+            Due::Finish => complete_phase(app, Ending::Finished),
+            Due::StartOvertime => self.start_overtime(app),
+            Due::Nothing => {}
         }
         self.refresh_menu_bar(app);
+    }
+
+    /// The pomodoro's time is up but it keeps going: sound and notify once.
+    fn start_overtime(&self, app: &AppHandle) {
+        let mut alert = None;
+        self.update(app, |t| {
+            t.state.overtime_notified = true;
+            alert = Some((t.state.config.sound.clone(), t.state.config.sound_volume));
+        });
+        if let Some((sound, volume)) = alert {
+            notify(app, "Time's up!", "Keep going, or take a break when you're ready.", &sound, volume);
+        }
     }
 }
 
@@ -434,9 +544,10 @@ impl TimerStateHandle<'_> {
     }
 }
 
-/// Moves to the next phase. `finished` is true when the phase ran out (rather
-/// than being skipped): only then is a pomodoro counted and a notification sent.
-pub fn complete_phase(app: &AppHandle, finished: bool) {
+/// Moves to the next phase. A pomodoro counts unless it was skipped; a
+/// notification is sent only when the time ran out.
+pub fn complete_phase(app: &AppHandle, ending: Ending) {
+    let finished = ending != Ending::Skipped;
     let timer = app.state::<Timer>();
     let mut completed = None;
     let mut notification = None;
@@ -450,21 +561,28 @@ pub fn complete_phase(app: &AppHandle, finished: bool) {
         let next = state.next_phase();
 
         if ended == Phase::Pomodoro && finished {
+            // Only announced overtime counts, not the moment a tick takes to notice the end.
+            let overtime_ms = if state.overtime_notified { state.overtime_ms(now) } else { 0 };
             completed = Some(PomodoroCompleted {
+                id: uuid::Uuid::new_v4().to_string(),
                 task_id: state.current_task.as_ref().map(|t| t.id),
                 task_name: state.current_task.as_ref().map(|t| t.name.clone()),
+                started_at: state.started_at,
                 completed_at: now,
-                duration_ms: state.config.duration_ms(Phase::Pomodoro),
+                duration_ms: state.config.duration_ms(Phase::Pomodoro) + overtime_ms,
+                overtime_ms,
             });
         }
         if ended != Phase::Pomodoro {
             state.pomodoro_number += 1;
         }
 
-        let run = state.auto_start(next);
+        // "Take break" means start it now; an overtime pomodoro ended by turning
+        // the setting off waits, like any other.
+        let run = ending == Ending::TookBreak || state.auto_start(next);
         state.enter_phase(next, run, now);
 
-        if finished {
+        if ending == Ending::Finished {
             sound = state.config.sound.clone();
             volume = state.config.sound_volume;
             notification = Some(match next {
@@ -482,8 +600,11 @@ pub fn complete_phase(app: &AppHandle, finished: bool) {
         crate::history::record(
             app,
             &crate::history::HistoryEntry {
+                id: Some(completed.id.clone()),
+                started_at: completed.started_at,
                 completed_at: completed.completed_at,
                 duration_ms: completed.duration_ms,
+                overtime_ms: completed.overtime_ms,
                 task_id: completed.task_id,
                 task_name: completed.task_name.clone(),
             },
@@ -704,8 +825,13 @@ pub fn preview_notification_sound(app: AppHandle, sound: String, volume: f64) {
 }
 
 #[tauri::command]
-pub fn timer_skip(app: AppHandle) {
-    complete_phase(&app, false);
+/// Skips to the next phase. In overtime this is "Take break": the pomodoro counts.
+pub fn timer_skip(app: AppHandle, timer: tauri::State<'_, Timer>) {
+    let in_overtime = {
+        let state = timer.state.lock().unwrap();
+        state.phase == Phase::Pomodoro && state.overtime_notified
+    };
+    complete_phase(&app, if in_overtime { Ending::TookBreak } else { Ending::Skipped });
 }
 
 #[tauri::command]
@@ -762,6 +888,103 @@ mod tests {
         assert_eq!(&SOUND_WAV[8..12], b"WAVE");
         let seconds = (SOUND_WAV.len() - 44) as f64 / (2.0 * 44_100.0);
         assert!(seconds >= 1.5, "the sound is {seconds:.2} s");
+    }
+
+    fn overtime_timer() -> TimerState {
+        let mut t = timer();
+        t.config.allow_overtime = true;
+        t
+    }
+
+    #[test]
+    fn overtime_keeps_a_pomodoro_running_and_announces_it_once() {
+        let mut t = overtime_timer();
+        t.start(at(0));
+        assert_eq!(t.due(at(25 * 60 - 1)), Due::Nothing);
+        assert_eq!(t.due(at(25 * 60)), Due::StartOvertime, "time's up: announce");
+        t.overtime_notified = true;
+        assert_eq!(t.due(at(30 * 60)), Due::Nothing, "only once");
+        assert_eq!(t.remaining_ms(at(25 * 60 + 192)), -192_000);
+        assert_eq!(t.overtime_ms(at(25 * 60 + 192)), 192_000);
+        assert_eq!(t.countdown(at(25 * 60 + 192)).as_deref(), Some("+03:12"));
+    }
+
+    #[test]
+    fn pausing_freezes_overtime() {
+        let mut t = overtime_timer();
+        t.start(at(0));
+        t.overtime_notified = true;
+        t.pause(at(26 * 60));
+        assert_eq!(t.overtime_ms(at(40 * 60)), 60_000);
+        assert_eq!(t.countdown(at(40 * 60)).as_deref(), Some("⏸ +01:00"));
+        t.start(at(40 * 60));
+        assert_eq!(t.overtime_ms(at(41 * 60)), 120_000);
+        assert_eq!(t.due(at(41 * 60)), Due::Nothing);
+    }
+
+    #[test]
+    fn without_overtime_a_pomodoro_finishes_at_zero() {
+        let mut t = timer();
+        t.start(at(0));
+        assert_eq!(t.due(at(25 * 60)), Due::Finish);
+        assert_eq!(t.remaining_ms(at(26 * 60)), 0);
+        assert_eq!(t.overtime_ms(at(25 * 60)), 0);
+    }
+
+    #[test]
+    fn breaks_never_run_over() {
+        let mut t = overtime_timer();
+        t.enter_phase(Phase::ShortBreak, true, at(0));
+        assert_eq!(t.due(at(5 * 60)), Due::Finish);
+        assert_eq!(t.overtime_ms(at(6 * 60)), 0);
+    }
+
+    #[test]
+    fn turning_overtime_off_mid_overtime_keeps_the_credit() {
+        let mut t = overtime_timer();
+        t.start(at(0));
+        t.overtime_notified = true;
+        let mut config = t.config.clone();
+        config.allow_overtime = false;
+        t.configure(config, at(27 * 60));
+        assert_eq!(t.due(at(27 * 60)), Due::Finish, "finishes on the next tick");
+        assert_eq!(t.overtime_ms(at(27 * 60)), 120_000);
+    }
+
+    #[test]
+    fn changing_the_length_in_overtime_keeps_counting() {
+        let mut t = overtime_timer();
+        t.start(at(0));
+        t.overtime_notified = true;
+        let mut config = t.config.clone();
+        config.pomodoro_minutes = 20.0;
+        t.configure(config, at(26 * 60));
+        assert_eq!(t.overtime_ms(at(26 * 60)), 6 * 60_000, "now 6 minutes past a 20-minute end");
+    }
+
+    #[test]
+    fn discord_counts_up_in_overtime() {
+        let mut t = overtime_timer();
+        t.config.discord_presence = true;
+        t.start(at(0));
+        let p = t.discord_presence().unwrap();
+        assert_eq!((p.since_ms, p.state.as_str()), (None, "Pomodoro #1"));
+        t.overtime_notified = true;
+        let p = t.discord_presence().unwrap();
+        assert_eq!(p.since_ms, Some(at(25 * 60).timestamp_millis()));
+        assert_eq!(p.state, "Pomodoro #1 · overtime");
+    }
+
+    #[test]
+    fn a_phase_remembers_when_it_started() {
+        let mut t = timer();
+        t.start(at(10));
+        t.pause(at(20));
+        t.start(at(30));
+        assert_eq!(t.started_at, Some(at(10)), "pauses don't move it");
+        t.enter_phase(Phase::ShortBreak, true, at(100));
+        assert_eq!(t.started_at, Some(at(100)));
+        assert!(!t.overtime_notified);
     }
 
     #[test]

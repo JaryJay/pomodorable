@@ -26,6 +26,8 @@ pub struct Presence {
     pub state: String,
     /// Epoch milliseconds when the phase ends; Discord shows a countdown.
     pub ends_at_ms: Option<i64>,
+    /// Epoch milliseconds to count up from instead (overtime); Discord shows time elapsed.
+    pub since_ms: Option<i64>,
 }
 
 pub struct Discord {
@@ -122,7 +124,9 @@ fn activity(p: &Presence) -> activity::Activity<'_> {
                 .large_image("image_0")
                 .large_text("Pomodorable"),
         );
-    if let Some(end) = p.ends_at_ms {
+    if let Some(since) = p.since_ms {
+        activity = activity.timestamps(activity::Timestamps::new().start(since));
+    } else if let Some(end) = p.ends_at_ms {
         activity = activity.timestamps(activity::Timestamps::new().end(end));
     }
     activity

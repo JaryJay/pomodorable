@@ -68,6 +68,17 @@
 
 	<div class="flex items-center justify-between space-x-4">
 		<div>
+			<Label.Root for="allow-overtime">Keep going past the end</Label.Root>
+			<p class="text-sm text-white/70">
+				When a pomodoro's time is up, the timer counts up until you take a break. Overtime
+				counts toward your stats.
+			</p>
+		</div>
+		<Toggle id="allow-overtime" bind:checked={settings.allowOvertime} />
+	</div>
+
+	<div class="flex items-center justify-between space-x-4">
+		<div>
 			<Label.Root for="start-on-launch">Start timer on launch</Label.Root>
 			<p class="text-sm text-white/70">Otherwise it waits for you to press Start.</p>
 		</div>

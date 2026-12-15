@@ -16,17 +16,24 @@ export interface TimerSnapshot {
 	running: boolean;
 	/** Epoch milliseconds when the phase ends, while running. */
 	endsAt: number | null;
+	/** Negative in overtime. */
 	remainingMs: number;
 	durationMs: number;
 	currentTaskId: number | null;
+	/** Whether this phase may run past its end (a pomodoro with overtime on). */
+	overtimeAllowed: boolean;
 }
 
 /** Sent by the Rust side when a pomodoro runs to completion. */
 export interface PomodoroCompleted {
+	id: string;
 	taskId: number | null;
 	taskName: string | null;
+	startedAt: string | null;
 	completedAt: string;
+	/** Focused time, overtime included. */
 	durationMs: number;
+	overtimeMs: number;
 }
 
 export const getTimer = () => invoke<TimerSnapshot>("timer_get");
@@ -34,9 +41,16 @@ export const toggleTimer = () => invoke("timer_toggle");
 export const setPhase = (phase: Phase) => invoke("timer_set_phase", { phase });
 export const skipPhase = () => invoke("timer_skip");
 
-/** Milliseconds left in the phase right now. */
+/** Milliseconds left in the phase right now; negative in overtime. */
 export function remainingMs(snapshot: TimerSnapshot, now = Date.now()): number {
-	return snapshot.running && snapshot.endsAt !== null
-		? Math.max(0, snapshot.endsAt - now)
-		: snapshot.remainingMs;
+	if (!snapshot.running || snapshot.endsAt === null) return snapshot.remainingMs;
+	const remaining = snapshot.endsAt - now;
+	return snapshot.overtimeAllowed ? remaining : Math.max(0, remaining);
+}
+
+/** "mm:ss" for a number of whole seconds. */
+export function formatClock(totalSeconds: number): string {
+	const minutes = Math.floor(totalSeconds / 60);
+	const seconds = totalSeconds % 60;
+	return `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
 }

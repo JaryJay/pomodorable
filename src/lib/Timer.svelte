@@ -18,6 +18,7 @@
     import {
         getTimer,
         phases,
+        formatClock,
         remainingMs,
         setPhase,
         skipPhase,
@@ -34,15 +35,18 @@
     let statsOpen = $state(false);
     let shortcutsOpen = $state(false);
 
+    const remaining = $derived(timer ? remainingMs(timer, now) : 0);
+    /** Past the end of a pomodoro, with overtime on. */
+    const inOvertime = $derived(!!timer && timer.phase === "pomodoro" && remaining < 0);
+
     const formattedTime = $derived.by((): string => {
         if (!timer) return "--:--";
-        const remaining = remainingMs(timer, now);
-        const shownMs = settings.countdown ? remaining : timer.durationMs - remaining;
-        // Count down in whole seconds that round up, so the display hits 00:00 when the phase ends.
-        const totalSeconds = settings.countdown ? Math.ceil(shownMs / 1000) : Math.floor(shownMs / 1000);
-        const minutes = Math.floor(totalSeconds / 60);
-        const seconds = totalSeconds % 60;
-        return `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
+        // Counting up shows time spent, which simply carries on past the length in overtime.
+        if (!settings.countdown) return formatClock(Math.floor((timer.durationMs - remaining) / 1000));
+        // Overtime counts up from the end; otherwise count down in whole seconds that
+        // round up, so the display hits 00:00 when the phase ends.
+        if (inOvertime) return "+" + formatClock(Math.floor(-remaining / 1000));
+        return formatClock(Math.ceil(remaining / 1000));
     });
 
     const atStartOfPhase = $derived(!!timer && !timer.running && timer.remainingMs === timer.durationMs);
@@ -111,12 +115,22 @@
                 {/if}
             {/each}
         </div>
-        <h1 class="text-8xl leading-tight tabular-nums">{formattedTime}</h1>
-        <div class="text-gray-100/60 pb-2">#{timer?.pomodoroNumber ?? 1}</div>
+        <h1 class="text-8xl leading-tight tabular-nums transition-colors {inOvertime ? 'text-amber-200' : ''}">
+            {formattedTime}
+        </h1>
+        <div class="text-gray-100/60 pb-2">
+            #{timer?.pomodoroNumber ?? 1}{#if inOvertime}<span class="text-amber-200/80"> · overtime</span>{/if}
+        </div>
 
-        <Button onclick={toggle} class="w-1/2" title="{timer?.running ? 'Pause' : 'Start'} ({hint('toggleTimer')})" aria-keyshortcuts={ariaKeys('toggleTimer')}
-            >{timer?.running ? "Pause" : atStartOfPhase ? "Start" : "Resume"}</Button
-        >
+        <div class="flex justify-center gap-2">
+            <Button onclick={toggle} class="w-1/2" title="{timer?.running ? 'Pause' : 'Start'} ({hint('toggleTimer')})" aria-keyshortcuts={ariaKeys('toggleTimer')}
+                >{timer?.running ? "Pause" : atStartOfPhase ? "Start" : "Resume"}</Button
+            >
+            {#if inOvertime}
+                <!-- Ends the pomodoro, crediting the overtime, and starts the break. -->
+                <Button onclick={() => skipPhase().catch(console.error)} class="w-1/3">Take break</Button>
+            {/if}
+        </div>
     </div>
     <div class="col-span-1 flex flex-col justify-between items-end my-1">
         <TextButton onclick={openSettings} title="Settings ({hint('settings')})" aria-label="Settings" aria-keyshortcuts={ariaKeys('settings')}>
@@ -129,7 +143,11 @@
                 class="text-lg opacity-60 hover:opacity-100 transition-all"
             />
         </TextButton>
-        <TextButton onclick={() => skipPhase().catch(console.error)} title="Skip to next phase" aria-label="Skip to next phase">
+        <TextButton
+            onclick={() => skipPhase().catch(console.error)}
+            title={inOvertime ? "Take break" : "Skip to next phase"}
+            aria-label={inOvertime ? "Take break" : "Skip to next phase"}
+        >
             <MaterialSymbolsSkipNextRounded
                 class="text-lg opacity-60 hover:opacity-100 transition-all"
             />
