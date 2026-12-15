@@ -17,6 +17,7 @@
 		onupdate,
 		onchange,
 		ondelete,
+		oncomplete,
 		onfocusmove,
 		onmove,
 		onexit,
@@ -35,6 +36,8 @@
 		onchange?: () => void;
 		/** `keyboard` is true when the delete came from a key press, so focus should move on. */
 		ondelete?: (options: { keyboard: boolean }) => void;
+		/** Checking a task off completes it, which removes it (undoable). */
+		oncomplete?: (options: { keyboard: boolean }) => void;
 		/** Move keyboard focus to the previous (-1) or next (+1) task. */
 		onfocusmove?: (delta: -1 | 1) => void;
 		/** Move this task up (-1) or down (+1) in the list. */
@@ -88,7 +91,7 @@
 		if (event.target !== card || event.metaKey || event.ctrlKey) return;
 		switch (event.key) {
 			case " ":
-				toggleDone();
+				oncomplete?.({ keyboard: true });
 				break;
 			case "+":
 			case "=":
@@ -138,7 +141,6 @@
 		}
 	}
 
-	const toggleDone = () => onupdate?.({ done: !task.done });
 	const setEstimate = (estimate: number | null) => onupdate?.({ estimatedPomodoros: estimate });
 
 	const increment = () => setEstimate((task.estimatedPomodoros ?? 0) + 1);
@@ -182,11 +184,18 @@
 		<MaterialSymbolsDragIndicator class="text-lg opacity-60 hover:opacity-100 transition-all" />
 	</div>
 
-	<button onclick={toggleDone} tabindex="-1" aria-label={task.done ? "Mark as not done" : "Mark as done"} class="shrink-0">
+	<button
+		onclick={(event) => {
+			event.stopPropagation(); // don't select a task that's being completed
+			oncomplete?.({ keyboard: false });
+		}}
+		tabindex="-1"
+		title="Complete task"
+		aria-label="Complete task"
+		class="shrink-0 group/check"
+	>
 		<MaterialSymbolsCheckCircleRounded
-			class="text-2xl hover:scale-110 transition-all {task.done
-				? 'text-white hover:text-white/95'
-				: 'text-white/25 hover:text-white/50'}"
+			class="text-2xl text-white/25 group-hover/check:text-white/70 group-hover/check:scale-110 transition-all"
 		/>
 	</button>
 

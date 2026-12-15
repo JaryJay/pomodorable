@@ -20,7 +20,7 @@
     /** Undo/redo for the user's own edits (not calendar sync or pomodoro counts). */
     const history = new History();
     /** Name of the last deleted task, shown with an Undo button while that delete is the latest action. */
-    let recentlyDeletedName: string | null = $state(null);
+    let recentlyRemoved: { name: string; verb: "Deleted" | "Completed" } | null = $state(null);
     let toastTimer: ReturnType<typeof setTimeout> | undefined;
     /** Task order when a drag started, to record the reorder for undo. */
     let orderBeforeDrag: number[] = [];
@@ -170,7 +170,7 @@
     /** Records an action for undo and saves. */
     function commit(undo: () => void, redo: () => void) {
         history.record({ undo, redo });
-        recentlyDeletedName = null;
+        recentlyRemoved = null;
         save();
     }
 
@@ -230,7 +230,11 @@
         }
     }
 
-    function deleteTask(index: number, { keyboard }: { keyboard: boolean }) {
+    /** Removes a task, undoably. Completing a task removes it too: its pomodoros live on in history. */
+    function deleteTask(
+        index: number,
+        { keyboard, verb = "Deleted" }: { keyboard: boolean; verb?: "Deleted" | "Completed" },
+    ) {
         const snapshot = $state.snapshot(tasks[index]) as Task;
         removeTask(snapshot.id);
         commit(
@@ -238,9 +242,9 @@
             () => removeTask(snapshot.id),
         );
 
-        recentlyDeletedName = snapshot.name;
+        recentlyRemoved = { name: snapshot.name, verb };
         clearTimeout(toastTimer);
-        toastTimer = setTimeout(() => (recentlyDeletedName = null), UNDO_TOAST_MS);
+        toastTimer = setTimeout(() => (recentlyRemoved = null), UNDO_TOAST_MS);
 
         // Keep keyboard users on the list: focus the task that took its place.
         if (keyboard) focusCard(Math.min(index, tasks.length - 1));
@@ -276,12 +280,12 @@
     }
 
     function undo() {
-        recentlyDeletedName = null;
+        recentlyRemoved = null;
         if (history.undo()) save();
     }
 
     function redo() {
-        recentlyDeletedName = null;
+        recentlyRemoved = null;
         if (history.redo()) save();
     }
 
@@ -374,6 +378,7 @@
                 onupdate={(patch) => updateTask(task.id, patch)}
                 onchange={save}
                 ondelete={(options) => deleteTask(i, options)}
+                oncomplete={(options) => deleteTask(i, { ...options, verb: "Completed" })}
                 onfocusmove={(delta) => focusCard(i + delta)}
                 onmove={(delta) => moveTask(i, delta)}
                 onexit={() => addInput.focus()}
@@ -400,9 +405,9 @@
         />
     </form>
 
-    {#if recentlyDeletedName !== null}
+    {#if recentlyRemoved !== null}
         <div role="status" class="flex items-center justify-between gap-4 rounded-md bg-black/30 px-3 py-2 text-sm">
-            <span class="truncate">Deleted “{recentlyDeletedName}”</span>
+            <span class="truncate">{recentlyRemoved.verb} “{recentlyRemoved.name}”</span>
             <button onclick={undo} class="shrink-0 font-semibold hover:underline underline-offset-2">
                 Undo
             </button>
