@@ -14,9 +14,8 @@
 
 	let {
 		task = $bindable(),
-		selected,
+		current,
 		dragged = false,
-		onselect,
 		onupdate,
 		onchange,
 		ondelete,
@@ -29,10 +28,10 @@
 		ondragover,
 	}: {
 		task: Task;
-		selected: boolean;
+		/** The top task: the one pomodoros count toward. */
+		current: boolean;
 		dragged?: boolean;
 		/** The user clicked or focused the card. */
-		onselect?: () => void;
 		/** The user edited the task (undoable). The parent applies the patch. */
 		onupdate?: (patch: Partial<Task>) => void;
 		/** The task was changed in place and should be saved (not undoable). */
@@ -174,15 +173,13 @@
 	role="listitem"
 	tabindex="0"
 	data-task-card
-	aria-label="{task.name}{task.done ? ', done' : ''}"
+	aria-label="{task.name}{current ? ', current task' : ''}"
 	aria-keyshortcuts={cardShortcuts}
 	onkeydown={onCardKeyDown}
-	class="group flex flex-col gap-2 p-3 pl-1 text-left rounded-md bg-indigo-300/40 border border-indigo-200/40 bg-clip-padding backdrop-blur-[2px] shadow-lg transition-all outline-hidden focus-visible:ring-2 focus-visible:ring-white/80 {selected
-		? 'border-l-4 border-l-white'
-		: ''}"
+	class="group flex flex-col gap-2 p-3 pl-1 text-left rounded-md border bg-clip-padding backdrop-blur-[2px] shadow-lg transition-all outline-hidden focus-visible:ring-2 focus-visible:ring-white/80 {current
+		? 'bg-indigo-200/55 border-white/50 py-4'
+		: 'bg-indigo-300/40 border-indigo-200/40'}"
 	class:opacity-30={dragged}
-	onclick={onselect}
-	onfocusin={onselect}
 	ondragover={onDragOver}
 >
 	<div class="flex items-center gap-2">
@@ -220,8 +217,8 @@
 			onblur={(event) => commitName(event.currentTarget)}
 			onkeydown={onNameKeyDown}
 			aria-label="Task name"
-			class="min-w-0 bg-transparent outline-hidden rounded-xs px-1 -mx-1 cursor-text focus:bg-black/15 {task.done
-				? 'line-through text-white/50'
+			class="min-w-0 bg-transparent outline-hidden rounded-xs px-1 -mx-1 cursor-text focus:bg-black/15 {current
+				? 'font-semibold'
 				: ''}"
 		/>
 		{#if hasNotes && !notesOpen}

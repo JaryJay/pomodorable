@@ -36,7 +36,7 @@ export const shortcuts = {
 	estimate: { scope: "task", action: "Raise / lower the estimate", keys: ["+", "-"], aliases: ["=", "_"] },
 	delete: { scope: "task", action: "Delete it", keys: ["Backspace"], aliases: ["Delete"] },
 	focus: { scope: "task", action: "Previous / next task", keys: ["ArrowUp", "ArrowDown"] },
-	move: { scope: "task", action: "Move it up / down", keys: ["Alt+ArrowUp", "Alt+ArrowDown"] },
+	move: { scope: "task", action: "Move it up / down (the top task is current)", keys: ["Alt+ArrowUp", "Alt+ArrowDown"] },
 	exit: { scope: "task", action: "Go to “Add a task…”", keys: ["Escape"] },
 
 	// In "Add a task…"

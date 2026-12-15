@@ -5,16 +5,17 @@
     import TaskCard from "./TaskCard.svelte";
     import MaterialSymbolsAddRounded from "~icons/material-symbols/add-rounded";
     import type { CalendarChange, Task } from "./tasks";
-    import { getTimer, type PomodoroCompleted } from "./timer";
+    import type { PomodoroCompleted } from "./timer";
     import { settings } from "./appSettings.svelte";
     import { History } from "./history";
     import { ariaKeys, matches, matchIndex } from "./shortcuts";
 
     const UNDO_TOAST_MS = 5000;
 
-    let currentTask: Task | null = $state(null);
     let draggedTaskIndex: number = $state(-1);
     let tasks: Task[] = $state([]);
+    /** The top task is the current one: finished pomodoros count toward it. */
+    const currentTask = $derived(tasks[0] ?? null);
     /** Set once saved tasks and the timer's current task have been restored. */
     let loaded = $state(false);
     let newTaskName = $state("");
@@ -85,7 +86,6 @@
                         calendarEventName: change.name,
                         calendarEventUrl: change.url ?? undefined,
                     });
-                    if (tasks.length == 1) currentTask = tasks[0];
                     break;
                 case "renamed":
                     if (!task) return;
@@ -97,7 +97,6 @@
                     break;
                 case "deleted":
                     if (!task) return;
-                    if (currentTask === task) currentTask = null;
                     tasks = tasks.filter((t) => t !== task);
                     break;
             }
@@ -114,6 +113,7 @@
     }
 
     // Tell the timer which task pomodoros count toward (also used for history).
+    // It's credited to whichever task is on top when the pomodoro ends.
     $effect(() => {
         if (!loaded) return;
         const task = currentTask ? { id: currentTask.id, name: currentTask.name } : null;
@@ -125,8 +125,6 @@
         let destroyed = false;
         (async () => {
             await loadUserSettings();
-            const timer = await getTimer();
-            currentTask = tasks.find((t) => t.id === timer.currentTaskId) ?? null;
             loaded = true;
 
             // Listen before the first pull so no queued task is missed.
@@ -155,11 +153,9 @@
 
     function insertTask(task: Task, index: number) {
         tasks.splice(Math.min(index, tasks.length), 0, task);
-        if (tasks.length == 1) currentTask = tasks[0];
     }
 
     function removeTask(id: number) {
-        if (currentTask?.id === id) currentTask = null;
         tasks = tasks.filter((t) => t.id !== id);
     }
 
@@ -314,18 +310,6 @@
             return;
         }
 
-        // Option+Up/Down moves the current task, like moving a line in VS Code.
-        // A focused card handles this itself; this covers the current task when it isn't focused.
-        const move = matchIndex(event, "move");
-        if (move !== -1) {
-            if (event.defaultPrevented || belongsElsewhere(event.target) || !currentTask) return;
-            const index = tasks.findIndex((t) => t.id === currentTask?.id);
-            if (index === -1) return;
-            event.preventDefault();
-            moveTask(index, move === 0 ? -1 : 1, { focus: false });
-            return;
-        }
-
         // Leave text undo to text fields that have text in them.
         const isUndo = matches(event, "undo");
         if (!(isUndo || matches(event, "redo")) || belongsElsewhere(event.target)) return;
@@ -370,11 +354,16 @@
         ondragenter={(event) => event.preventDefault()}
     >
         {#each tasks as task, i (task.id)}
+            {#if i === 0 || i === 1}
+                <!-- Cards announce "current task" themselves; this is for the eye. -->
+                <div aria-hidden="true" class="px-1 pt-1 text-xs font-semibold uppercase tracking-wider text-white/60">
+                    {i === 0 ? "Now" : "Up next"}
+                </div>
+            {/if}
             <TaskCard
                 bind:task={tasks[i]}
-                selected={task == currentTask}
+                current={i === 0}
                 dragged={draggedTaskIndex == i}
-                onselect={() => (currentTask = task)}
                 onupdate={(patch) => updateTask(task.id, patch)}
                 onchange={save}
                 ondelete={(options) => deleteTask(i, options)}
