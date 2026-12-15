@@ -5,7 +5,7 @@
 	import MaterialSymbolsCheckRounded from "~icons/material-symbols/check-rounded";
 	import MaterialSymbolsVolumeUpOutline from "~icons/material-symbols/volume-up-outline";
 
-	let { value = $bindable("Glass") }: { value?: string } = $props();
+	let { value = $bindable("Glass"), volume = 1 }: { value?: string; volume?: number } = $props();
 
 	/** The system sounds this platform offers, from the backend. */
 	let systemSounds = $state<string[]>([]);
@@ -20,7 +20,7 @@
 	const label = $derived(items.find((i) => i.value === value)?.label ?? value);
 
 	const preview = () =>
-		invoke("preview_notification_sound", { sound: value }).catch(console.error);
+		invoke("preview_notification_sound", { sound: value, volume }).catch(console.error);
 </script>
 
 <div class="flex items-center gap-2 shrink-0">

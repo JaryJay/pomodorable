@@ -3,6 +3,7 @@
 	import MaterialSymbolsTimer from "~icons/material-symbols/timer";
 	import DurationInput from "./DurationInput.svelte";
 	import SoundSelect from "./SoundSelect.svelte";
+	import VolumeSlider from "./VolumeSlider.svelte";
 	import Toggle from "./Toggle.svelte";
 	import { settings, type AutoStart } from "./appSettings.svelte";
 	import { isWindows, trayName } from "./platform";
@@ -51,8 +52,19 @@
 			<div>Notification sound</div>
 			<p class="text-sm text-white/70">Plays when a pomodoro or break ends.</p>
 		</div>
-		<SoundSelect bind:value={settings.sound} />
+		<SoundSelect bind:value={settings.sound} volume={settings.soundVolume} />
 	</div>
+
+	<!-- Windows' sound player has no volume control. -->
+	{#if !isWindows}
+		<div class="flex items-center justify-between space-x-4">
+			<div>
+				<Label.Root for="sound-volume">Volume</Label.Root>
+				<p class="text-sm text-white/70">Above 100% plays louder than normal.</p>
+			</div>
+			<VolumeSlider id="sound-volume" bind:value={settings.soundVolume} sound={settings.sound} />
+		</div>
+	{/if}
 
 	<div class="flex items-center justify-between space-x-4">
 		<div>

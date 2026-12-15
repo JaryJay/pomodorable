@@ -44,11 +44,21 @@ pub struct TimerConfig {
     pub auto_start_next: AutoStart,
     /// Notification sound: a system sound name (e.g. "Glass"), or "none".
     pub sound: String,
+    /// How loud the sound plays: 1.0 is the sound's normal volume, above that louder.
+    #[serde(default = "default_volume")]
+    pub sound_volume: f64,
     /// Show the time left next to the menu bar icon.
     pub show_in_menu_bar: bool,
     /// Show the current pomodoro on Discord (Rich Presence).
     pub discord_presence: bool,
 }
+
+fn default_volume() -> f64 {
+    1.0
+}
+
+/// Loudest volume allowed: louder than this, sounds distort.
+const MAX_VOLUME: f64 = 3.0;
 
 impl Default for TimerConfig {
     fn default() -> Self {
@@ -60,6 +70,7 @@ impl Default for TimerConfig {
             start_on_launch: false,
             auto_start_next: AutoStart::Breaks,
             sound: "Glass".into(),
+            sound_volume: default_volume(),
             show_in_menu_bar: true,
             discord_presence: false,
         }
@@ -430,6 +441,7 @@ pub fn complete_phase(app: &AppHandle, finished: bool) {
     let mut completed = None;
     let mut notification = None;
     let mut sound = String::new();
+    let mut volume = default_volume();
 
     timer.update(app, |t| {
         let state = &mut *t.state;
@@ -454,6 +466,7 @@ pub fn complete_phase(app: &AppHandle, finished: bool) {
 
         if finished {
             sound = state.config.sound.clone();
+            volume = state.config.sound_volume;
             notification = Some(match next {
                 Phase::ShortBreak => ("Time's up!", "Time to take a short break."),
                 Phase::LongBreak => ("Time's up!", "Time to take a long break."),
@@ -463,7 +476,7 @@ pub fn complete_phase(app: &AppHandle, finished: bool) {
     });
 
     if let Some((title, body)) = notification {
-        notify(app, title, body, &sound);
+        notify(app, title, body, &sound, volume);
     }
     if let Some(completed) = completed {
         crate::history::record(
@@ -497,11 +510,11 @@ fn with_task(text: &str, preposition: &str, task: Option<&CurrentTask>) -> Strin
     format!("{text} {preposition} “{name}”")
 }
 
-fn notify(app: &AppHandle, title: &str, body: &str, sound: &str) {
+fn notify(app: &AppHandle, title: &str, body: &str, sound: &str, volume: f64) {
     let mut builder = app.notification().builder().title(title).body(body);
     // The app plays the sound itself, so it works even when notifications are
     // blocked (and in dev builds, whose notifications the OS files under the terminal).
-    if !play_sound(sound) && is_sound(sound) {
+    if !play_sound(sound, volume) && is_sound(sound) {
         builder = builder.sound(sound);
     }
     let _ = builder.show();
@@ -564,13 +577,19 @@ fn sound_path(sound: &str) -> Option<PathBuf> {
     path.is_file().then_some(path)
 }
 
-/// Plays a system sound by name, without waiting for it. Returns whether it played.
-fn play_sound(sound: &str) -> bool {
+/// Plays a system sound by name at `volume` (1.0 = normal), without waiting for it.
+/// Returns whether it played. Windows ignores the volume: its player has none.
+fn play_sound(sound: &str, volume: f64) -> bool {
     let Some(path) = sound_path(sound) else {
         return false;
     };
+    let volume = if volume.is_finite() { volume.clamp(0.0, MAX_VOLUME) } else { 1.0 };
     #[cfg(target_os = "macos")]
-    let child = std::process::Command::new("/usr/bin/afplay").arg(&path).spawn();
+    let child = std::process::Command::new("/usr/bin/afplay")
+        .arg("--volume")
+        .arg(volume.to_string())
+        .arg(&path)
+        .spawn();
     #[cfg(target_os = "windows")]
     let child = {
         use std::os::windows::process::CommandExt;
@@ -589,10 +608,13 @@ fn play_sound(sound: &str) -> bool {
             .spawn()
     };
     #[cfg(target_os = "linux")]
-    let child = std::process::Command::new("paplay").arg(&path).spawn();
+    let child = std::process::Command::new("paplay")
+        .arg(format!("--volume={}", (volume * 65536.0).round() as u32)) // 65536 = normal
+        .arg(&path)
+        .spawn();
     #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
     let child: std::io::Result<std::process::Child> = {
-        let _ = path;
+        let _ = (path, volume);
         Err(std::io::ErrorKind::Unsupported.into())
     };
     match child {
@@ -660,10 +682,10 @@ pub fn timer_set_phase(app: AppHandle, timer: tauri::State<'_, Timer>, phase: Ph
 
 /// Plays a notification sound from settings, so it can be previewed.
 #[tauri::command]
-pub fn preview_notification_sound(app: AppHandle, sound: String) {
+pub fn preview_notification_sound(app: AppHandle, sound: String, volume: f64) {
     // Just the sound where the app can play it; elsewhere it needs a notification.
-    if !play_sound(&sound) {
-        notify(&app, "Sound preview", &format!("This is the \"{sound}\" sound."), &sound);
+    if !play_sound(&sound, volume) {
+        notify(&app, "Sound preview", &format!("This is the \"{sound}\" sound."), &sound, volume);
     }
 }
 

@@ -11,6 +11,8 @@ export interface Settings {
 	autoStartNext: AutoStart;
 	/** Notification sound: a system sound name (see list_notification_sounds), or "none". */
 	sound: string;
+	/** How loud the sound plays: 1 is normal, up to 3. */
+	soundVolume: number;
 	/** Show the time left next to the menu bar icon. */
 	showInMenuBar: boolean;
 	/** Show the current pomodoro on Discord (off by default: task names become public). */
@@ -30,6 +32,7 @@ const defaults: Settings = {
 	startOnLaunch: false,
 	autoStartNext: "breaks",
 	sound: "Glass",
+	soundVolume: 1,
 	showInMenuBar: true,
 	discordPresence: false,
 	pomodoroMinutes: 25,
@@ -80,6 +83,7 @@ $effect.root(() => {
 				startOnLaunch: settings.startOnLaunch,
 				autoStartNext: settings.autoStartNext,
 				sound: settings.sound,
+				soundVolume: settings.soundVolume,
 				showInMenuBar: settings.showInMenuBar,
 				discordPresence: settings.discordPresence,
 			},
