@@ -40,6 +40,8 @@ pub struct TimerConfig {
     pub long_break_minutes: f64,
     pub start_on_launch: bool,
     pub auto_start_next: AutoStart,
+    /// Notification sound: a system sound name (e.g. "Glass"), or "none".
+    pub sound: String,
 }
 
 impl Default for TimerConfig {
@@ -50,6 +52,7 @@ impl Default for TimerConfig {
             long_break_minutes: 12.0,
             start_on_launch: false,
             auto_start_next: AutoStart::Breaks,
+            sound: "Glass".into(),
         }
     }
 }
@@ -293,6 +296,7 @@ pub fn complete_phase(app: &AppHandle, finished: bool) {
     let timer = app.state::<Timer>();
     let mut completed = None;
     let mut notification = None;
+    let mut sound = String::new();
 
     timer.update(app, |t| {
         let state = &mut *t.state;
@@ -316,6 +320,7 @@ pub fn complete_phase(app: &AppHandle, finished: bool) {
         state.enter_phase(next, run, now);
 
         if finished {
+            sound = state.config.sound.clone();
             notification = Some(match next {
                 Phase::ShortBreak => ("Time's up!", "Time to take a short break."),
                 Phase::LongBreak => ("Time's up!", "Time to take a long break."),
@@ -325,11 +330,20 @@ pub fn complete_phase(app: &AppHandle, finished: bool) {
     });
 
     if let Some((title, body)) = notification {
-        let _ = app.notification().builder().title(title).body(body).show();
+        notify(app, title, body, &sound);
     }
     if let Some(completed) = completed {
         let _ = app.emit("pomodoro-completed", completed);
     }
+}
+
+/// Shows a notification with the configured sound ("none" for silence).
+fn notify(app: &AppHandle, title: &str, body: &str, sound: &str) {
+    let mut builder = app.notification().builder().title(title).body(body);
+    if !sound.is_empty() && !sound.eq_ignore_ascii_case("none") {
+        builder = builder.sound(sound);
+    }
+    let _ = builder.show();
 }
 
 /// Ticks the timer from a background task, independent of the webview.
@@ -359,6 +373,12 @@ pub fn timer_toggle(app: AppHandle, timer: tauri::State<'_, Timer>) {
 #[tauri::command]
 pub fn timer_set_phase(app: AppHandle, timer: tauri::State<'_, Timer>, phase: Phase) {
     timer.update(&app, |t| t.set_phase(phase));
+}
+
+/// Plays a notification sound from settings, so it can be previewed.
+#[tauri::command]
+pub fn preview_notification_sound(app: AppHandle, sound: String) {
+    notify(&app, "Sound preview", &format!("This is the \"{sound}\" sound."), &sound);
 }
 
 #[tauri::command]

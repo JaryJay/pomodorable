@@ -2,6 +2,7 @@
 	import { Label, Switch, ToggleGroup } from "bits-ui";
 	import MaterialSymbolsTimer from "~icons/material-symbols/timer";
 	import DurationInput from "./DurationInput.svelte";
+	import SoundSelect from "./SoundSelect.svelte";
 	import { settings, type AutoStart } from "./appSettings.svelte";
 
 	const autoStartOptions: { value: AutoStart; label: string }[] = [
@@ -30,6 +31,14 @@
 			<Label.Root for="long-break-minutes">Long break</Label.Root>
 			<DurationInput id="long-break-minutes" bind:value={settings.longBreakMinutes} />
 		</div>
+	</div>
+
+	<div class="flex items-center justify-between space-x-4">
+		<div>
+			<div>Notification sound</div>
+			<p class="text-sm text-white/70">Plays when a pomodoro or break ends.</p>
+		</div>
+		<SoundSelect bind:value={settings.sound} />
 	</div>
 
 	<div class="flex items-center justify-between space-x-4">

@@ -9,6 +9,8 @@ export interface Settings {
 	/** Start the timer as soon as the app opens. */
 	startOnLaunch: boolean;
 	autoStartNext: AutoStart;
+	/** Notification sound: a macOS system sound name, or "none". */
+	sound: string;
 	/** Phase lengths, in minutes. */
 	pomodoroMinutes: number;
 	shortBreakMinutes: number;
@@ -21,6 +23,7 @@ const defaults: Settings = {
 	countdown: true,
 	startOnLaunch: false,
 	autoStartNext: "breaks",
+	sound: "Glass",
 	pomodoroMinutes: 25,
 	shortBreakMinutes: 6.5,
 	longBreakMinutes: 12,
@@ -51,6 +54,7 @@ $effect.root(() => {
 				longBreakMinutes: settings.longBreakMinutes,
 				startOnLaunch: settings.startOnLaunch,
 				autoStartNext: settings.autoStartNext,
+				sound: settings.sound,
 			},
 		}).catch(console.error);
 	});

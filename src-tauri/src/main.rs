@@ -53,6 +53,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             timer::timer_toggle,
             timer::timer_set_phase,
             timer::timer_skip,
+            timer::preview_notification_sound,
             timer::timer_configure,
             timer::timer_set_current_task,
             open_calendar_event,
