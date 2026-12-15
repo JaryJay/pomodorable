@@ -22,7 +22,7 @@ import { afterUpload, localChanges, mergeRemote, type Snapshot, type TaskRow } f
  */
 
 export const syncStatus: {
-	state: "off" | "syncing" | "synced" | "offline";
+	state: "off" | "syncing" | "synced" | "retrying" | "offline";
 	lastSyncedAt: number | null;
 } = $state({ state: "off", lastSyncedAt: null });
 
@@ -71,7 +71,8 @@ function serial() {
 
 const failed = (e: unknown) => {
 	console.error("Sync:", e);
-	syncStatus.state = navigator.onLine ? "syncing" : "offline";
+	syncStatus.state = navigator.onLine ? "retrying" : "offline";
+	scheduleRetry();
 };
 const succeeded = () => {
 	syncStatus.state = "synced";
@@ -362,14 +363,50 @@ listen("timer-state", () => {
 let channel: RealtimeChannel | null = null;
 let syncedUserId: string | null = null;
 
+// --- Retrying ------------------------------------------------------------------
+// Anything that fails is retried by syncing everything again, waiting twice as
+// long after each failure in a row (from about 2 s up to 5 minutes, with some
+// jitter so devices don't retry in lockstep). A full sync that works resets it.
+
+const RETRY_FIRST_MS = 2_000;
+const RETRY_MAX_MS = 5 * 60_000;
+let retryTimer: ReturnType<typeof setTimeout> | undefined;
+/** Whether the sync being retried is the first since signing in (see syncAll). */
+let retryFirstTime = false;
+
+/** The wait before the next retry: doubles each time, up to the maximum, ±20%. */
+export function nextRetryDelay(failuresInARow: number, random = Math.random()): number {
+	const base = Math.min(RETRY_FIRST_MS * 2 ** failuresInARow, RETRY_MAX_MS);
+	return Math.round(base * (0.8 + 0.4 * random));
+}
+let failuresInARow = 0;
+
+function scheduleRetry() {
+	if (retryTimer !== undefined || !account.user) return; // one retry pending at a time
+	const delay = nextRetryDelay(failuresInARow++);
+	retryTimer = setTimeout(() => {
+		retryTimer = undefined;
+		if (account.user) syncAll(retryFirstTime);
+	}, delay);
+}
+
+function stopRetrying() {
+	clearTimeout(retryTimer);
+	retryTimer = undefined;
+	failuresInARow = 0;
+	retryFirstTime = false;
+}
+
 /** Everything, both ways. `firstTime` is the first sync after signing in here. */
 async function syncAll(firstTime = false) {
 	syncStatus.state = "syncing";
 	try {
 		await syncHistory();
 		await Promise.all([syncPurchases(firstTime), downloadSettings(), downloadTimer(), downloadTasks()]);
+		stopRetrying();
 		succeeded();
 	} catch (e) {
+		retryFirstTime ||= firstTime;
 		failed(e);
 	}
 }
@@ -409,6 +446,7 @@ $effect.root(() => {
 		syncedUserId = userId;
 		lastSettings = null;
 		lastTimer = null;
+		stopRetrying();
 		if (channel) {
 			supabase.removeChannel(channel);
 			channel = null;
@@ -424,14 +462,14 @@ $effect.root(() => {
 	});
 });
 
-// Pomodoros finished here go up right away; anything that failed is retried
-// when the connection comes back, and every few minutes regardless.
+// Pomodoros finished here go up right away. Back online, retry now rather
+// than waiting out the backoff.
 listen("pomodoro-completed", () => {
 	if (account.user) syncHistory().catch(failed);
 }).catch(console.error);
 window.addEventListener("online", () => {
-	if (account.user) syncAll();
+	if (!account.user) return;
+	const firstTime = retryFirstTime;
+	stopRetrying();
+	syncAll(firstTime);
 });
-setInterval(() => {
-	if (account.user && syncStatus.state !== "synced") syncAll();
-}, 5 * 60_000);

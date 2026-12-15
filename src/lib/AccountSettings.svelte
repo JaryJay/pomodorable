@@ -8,6 +8,7 @@
 			off: "",
 			syncing: "Syncing…",
 			synced: "Synced with your other devices.",
+			retrying: "Couldn't sync just now; trying again shortly.",
 			offline: "Offline: changes will sync when you're back online.",
 		}[syncStatus.state],
 	);
