@@ -426,10 +426,44 @@ pub fn complete_phase(app: &AppHandle, finished: bool) {
 /// Shows a notification with the configured sound ("none" for silence).
 fn notify(app: &AppHandle, title: &str, body: &str, sound: &str) {
     let mut builder = app.notification().builder().title(title).body(body);
-    if !sound.is_empty() && !sound.eq_ignore_ascii_case("none") {
+    // On macOS the app plays the sound itself, so it works even when notifications
+    // are blocked (and in dev builds, whose notifications macOS files under Terminal).
+    if !play_sound(sound) && is_sound(sound) {
         builder = builder.sound(sound);
     }
     let _ = builder.show();
+}
+
+fn is_sound(sound: &str) -> bool {
+    !sound.is_empty() && !sound.eq_ignore_ascii_case("none")
+}
+
+/// Plays a macOS system sound by name, without waiting for it. Returns whether it played.
+fn play_sound(sound: &str) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        // Only plain names: the sound comes from the webview.
+        if !is_sound(sound) || !sound.chars().all(|c| c.is_ascii_alphanumeric() || c == ' ') {
+            return false;
+        }
+        let path = PathBuf::from(format!("/System/Library/Sounds/{sound}.aiff"));
+        if !path.is_file() {
+            return false;
+        }
+        match std::process::Command::new("/usr/bin/afplay").arg(path).spawn() {
+            Ok(mut child) => {
+                // Reap the process when it finishes so it doesn't linger as a zombie.
+                std::thread::spawn(move || child.wait());
+                true
+            }
+            Err(_) => false,
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = sound;
+        false
+    }
 }
 
 /// Ticks the timer from a background task, independent of the webview.
@@ -470,7 +504,10 @@ pub fn timer_set_phase(app: AppHandle, timer: tauri::State<'_, Timer>, phase: Ph
 /// Plays a notification sound from settings, so it can be previewed.
 #[tauri::command]
 pub fn preview_notification_sound(app: AppHandle, sound: String) {
-    notify(&app, "Sound preview", &format!("This is the \"{sound}\" sound."), &sound);
+    // Just the sound where the app can play it; elsewhere it needs a notification.
+    if !play_sound(&sound) {
+        notify(&app, "Sound preview", &format!("This is the \"{sound}\" sound."), &sound);
+    }
 }
 
 #[tauri::command]
