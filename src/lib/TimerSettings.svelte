@@ -31,6 +31,17 @@
 			<Label.Root for="long-break-minutes">Long break</Label.Root>
 			<DurationInput id="long-break-minutes" bind:value={settings.longBreakMinutes} />
 		</div>
+		<div class="flex items-center justify-between space-x-4">
+			<Label.Root for="long-break-interval">Long break every</Label.Root>
+			<DurationInput
+				id="long-break-interval"
+				bind:value={settings.longBreakInterval}
+				min={1}
+				max={12}
+				unit="pomodoros"
+				integer
+			/>
+		</div>
 	</div>
 
 	<div class="flex items-center justify-between space-x-4">

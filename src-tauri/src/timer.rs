@@ -38,6 +38,8 @@ pub struct TimerConfig {
     pub pomodoro_minutes: f64,
     pub short_break_minutes: f64,
     pub long_break_minutes: f64,
+    /// A long break comes after every this many pomodoros.
+    pub long_break_interval: u32,
     pub start_on_launch: bool,
     pub auto_start_next: AutoStart,
     /// Notification sound: a system sound name (e.g. "Glass"), or "none".
@@ -50,6 +52,7 @@ impl Default for TimerConfig {
             pomodoro_minutes: 25.0,
             short_break_minutes: 6.5,
             long_break_minutes: 12.0,
+            long_break_interval: 4,
             start_on_launch: false,
             auto_start_next: AutoStart::Breaks,
             sound: "Glass".into(),
@@ -134,7 +137,9 @@ impl TimerState {
 
     fn next_phase(&self) -> Phase {
         match self.phase {
-            Phase::Pomodoro if self.pomodoro_number % 4 == 0 => Phase::LongBreak,
+            Phase::Pomodoro if self.pomodoro_number % self.config.long_break_interval.max(1) == 0 => {
+                Phase::LongBreak
+            }
             Phase::Pomodoro => Phase::ShortBreak,
             _ => Phase::Pomodoro,
         }
@@ -457,6 +462,20 @@ mod tests {
         }
         t.phase = Phase::ShortBreak;
         assert_eq!(t.next_phase(), Phase::Pomodoro);
+    }
+
+    #[test]
+    fn long_break_interval_is_configurable() {
+        let mut t = timer();
+        t.config.long_break_interval = 2;
+        t.phase = Phase::Pomodoro;
+        t.pomodoro_number = 1;
+        assert_eq!(t.next_phase(), Phase::ShortBreak);
+        t.pomodoro_number = 2;
+        assert_eq!(t.next_phase(), Phase::LongBreak);
+        // An interval of 0 is treated as 1 (every break is long) instead of panicking.
+        t.config.long_break_interval = 0;
+        assert_eq!(t.next_phase(), Phase::LongBreak);
     }
 
     #[test]

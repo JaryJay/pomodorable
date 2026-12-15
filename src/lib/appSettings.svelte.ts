@@ -15,6 +15,8 @@ export interface Settings {
 	pomodoroMinutes: number;
 	shortBreakMinutes: number;
 	longBreakMinutes: number;
+	/** A long break comes after every this many pomodoros. */
+	longBreakInterval: number;
 }
 
 const STORAGE_KEY = "pomodorable.settings";
@@ -27,6 +29,7 @@ const defaults: Settings = {
 	pomodoroMinutes: 25,
 	shortBreakMinutes: 6.5,
 	longBreakMinutes: 12,
+	longBreakInterval: 4,
 };
 
 function load(): Settings {
@@ -52,6 +55,7 @@ $effect.root(() => {
 				pomodoroMinutes: settings.pomodoroMinutes,
 				shortBreakMinutes: settings.shortBreakMinutes,
 				longBreakMinutes: settings.longBreakMinutes,
+				longBreakInterval: settings.longBreakInterval,
 				startOnLaunch: settings.startOnLaunch,
 				autoStartNext: settings.autoStartNext,
 				sound: settings.sound,
