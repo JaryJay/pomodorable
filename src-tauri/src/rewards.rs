@@ -90,6 +90,25 @@ pub fn get_wallet(app: AppHandle) -> Wallet {
     wallet_from(&history::get_history(app.clone()), &load_purchases(&app))
 }
 
+/// Replaces the purchases with the account's (signed in, the account decides
+/// what's owned). Returns the new wallet.
+#[tauri::command]
+pub fn set_purchases(app: AppHandle, purchases: Vec<Purchase>) -> Result<Wallet, String> {
+    save_purchases(&app, &purchases)?;
+    Ok(wallet_from(&history::get_history(app), &purchases))
+}
+
+#[tauri::command]
+pub fn get_purchases(app: AppHandle) -> Vec<Purchase> {
+    load_purchases(&app)
+}
+
+fn save_purchases(app: &AppHandle, purchases: &[Purchase]) -> Result<(), String> {
+    let path = purchases_path(app).ok_or("No place to save purchases")?;
+    let json = serde_json::to_string_pretty(purchases).map_err(|e| e.to_string())?;
+    fs::write(path, json).map_err(|e| e.to_string())
+}
+
 /// Buys an item if it isn't owned yet and there are enough coins.
 #[tauri::command]
 pub fn buy_item(app: AppHandle, item_id: String, price: i64) -> Result<Wallet, String> {
@@ -105,9 +124,7 @@ pub fn buy_item(app: AppHandle, item_id: String, price: i64) -> Result<Wallet, S
         return Err(format!("Not enough coins: {} more needed.", price - wallet.coins));
     }
     purchases.push(Purchase { item_id, price, purchased_at: Utc::now() });
-    let path = purchases_path(&app).ok_or("No place to save purchases")?;
-    let json = serde_json::to_string_pretty(&purchases).map_err(|e| e.to_string())?;
-    fs::write(path, json).map_err(|e| e.to_string())?;
+    save_purchases(&app, &purchases)?;
     Ok(wallet_from(&history::get_history(app), &purchases))
 }
 

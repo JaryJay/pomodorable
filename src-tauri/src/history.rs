@@ -9,11 +9,11 @@ use std::{
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 
 const HISTORY_FILE: &str = "history.jsonl";
 
-#[derive(Serialize, Deserialize, Clone)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct HistoryEntry {
     /// Unique per pomodoro (missing in entries from before it was added).
@@ -37,21 +37,60 @@ fn history_path(app: &AppHandle) -> Option<PathBuf> {
     Some(dir.join(HISTORY_FILE))
 }
 
-pub fn record(app: &AppHandle, entry: &HistoryEntry) {
+impl HistoryEntry {
+    /// The pomodoro's id. Entries from before ids existed get one from when they
+    /// finished, the same on every device, so syncing never counts one twice.
+    pub fn sync_id(&self) -> String {
+        self.id
+            .clone()
+            .unwrap_or_else(|| format!("legacy-{}", self.completed_at.timestamp_millis()))
+    }
+}
+
+/// Adds the entries not already recorded (by id). Returns how many were new.
+fn append_new(app: &AppHandle, entries: &[HistoryEntry]) -> usize {
     let Some(path) = history_path(app) else {
-        return;
+        return 0;
     };
-    let Ok(line) = serde_json::to_string(entry) else {
-        return;
-    };
+    let mut known: std::collections::HashSet<String> =
+        get_history(app.clone()).iter().map(HistoryEntry::sync_id).collect();
+    let lines: Vec<String> = entries
+        .iter()
+        .filter(|e| known.insert(e.sync_id()))
+        .filter_map(|e| serde_json::to_string(e).ok())
+        .collect();
+    if lines.is_empty() {
+        return 0;
+    }
     let result = OpenOptions::new()
         .create(true)
         .append(true)
         .open(path)
-        .and_then(|mut file| writeln!(file, "{line}"));
-    if let Err(e) = result {
-        eprintln!("Could not record pomodoro history: {e}");
+        .and_then(|mut file| lines.iter().try_for_each(|line| writeln!(file, "{line}")));
+    match result {
+        Ok(()) => lines.len(),
+        Err(e) => {
+            eprintln!("Could not record pomodoro history: {e}");
+            0
+        }
     }
+}
+
+/// Records a pomodoro this device finished. False if it was already recorded,
+/// e.g. another device finished the same synced pomodoro first.
+pub fn record(app: &AppHandle, entry: &HistoryEntry) -> bool {
+    append_new(app, std::slice::from_ref(entry)) == 1
+}
+
+/// Adds pomodoros finished on other devices. Returns how many were new, and
+/// tells the frontend ("history-changed") so stats and XP update.
+#[tauri::command]
+pub fn history_merge(app: AppHandle, entries: Vec<HistoryEntry>) -> usize {
+    let added = append_new(&app, &entries);
+    if added > 0 {
+        let _ = app.emit("history-changed", added);
+    }
+    added
 }
 
 /// All recorded pomodoros, oldest first. Unreadable lines are skipped.
@@ -61,8 +100,26 @@ pub fn get_history(app: AppHandle) -> Vec<HistoryEntry> {
         .and_then(|p| fs::read_to_string(p).ok())
         .map(|text| {
             text.lines()
-                .filter_map(|line| serde_json::from_str(line).ok())
+                .filter_map(|line| serde_json::from_str::<HistoryEntry>(line).ok())
+                .map(|mut entry| {
+                    entry.id = Some(entry.sync_id());
+                    entry
+                })
                 .collect()
         })
         .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn old_entries_get_the_same_id_on_every_device() {
+        let line = r#"{"completedAt":"2026-12-01T10:00:00Z","durationMs":1500000,"taskId":null,"taskName":null}"#;
+        let entry: HistoryEntry = serde_json::from_str(line).unwrap();
+        assert_eq!(entry.sync_id(), "legacy-1796119200000");
+        let with_id = HistoryEntry { id: Some("abc".into()), ..entry };
+        assert_eq!(with_id.sync_id(), "abc");
+    }
 }
