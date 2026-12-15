@@ -31,11 +31,11 @@ export const taskText = (task: Pick<Task, "name" | "description">) =>
 	task.description ? `${task.name}\n${task.description}` : task.name;
 
 /**
- * Splits typed text into a name (first line) and notes (the rest). The name is
- * empty if the first line is blank: notes never silently become the name.
+ * Splits typed text into a name (the first line with text) and notes (the rest).
+ * The name is empty only if there's no text at all.
  */
 export function parseTaskText(text: string): { name: string; description: string } {
-	const [firstLine, ...rest] = text.trimEnd().split("\n");
+	const [firstLine, ...rest] = text.trim().split("\n");
 	return {
 		name: firstLine.trim(),
 		description: rest.join("\n").replace(/^\s*\n/, "").trimEnd(),

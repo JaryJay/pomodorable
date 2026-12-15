@@ -66,16 +66,17 @@
 	}
 
 	/**
-	 * Closes the editor, saving unless cancelled. A blank name keeps the old one.
+	 * Closes the editor, saving unless cancelled. The first line with text is the
+	 * name; if everything was erased, the task is left as it was.
 	 * Called directly, since a removed textarea doesn't reliably fire blur.
 	 */
 	function finishEdit({ save }: { save: boolean }) {
 		if (editText === null) return;
 		const { name, description } = parseTaskText(editText);
 		editText = null;
-		if (!save) return;
+		if (!save || !name) return;
 		const patch: Partial<Task> = {};
-		if (name && name !== task.name) patch.name = name;
+		if (name !== task.name) patch.name = name;
 		if (description !== (task.description ?? "")) patch.description = description;
 		if (Object.keys(patch).length > 0) onupdate?.(patch); // one undo step for both
 	}
