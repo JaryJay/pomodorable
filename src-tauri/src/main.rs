@@ -16,6 +16,7 @@ mod calendar_watch;
 mod discord;
 mod google;
 mod history;
+mod rewards;
 mod rich_text;
 mod timer;
 mod updates;
@@ -46,6 +47,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             google_disconnect,
             take_calendar_changes,
             history::get_history,
+            rewards::get_wallet,
+            rewards::buy_item,
             timer::timer_get,
             updates::check_for_update,
             updates::open_update,
