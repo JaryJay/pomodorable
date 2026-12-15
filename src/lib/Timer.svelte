@@ -1,10 +1,10 @@
 <script lang="ts">
-    import { createEventDispatcher, onMount } from "svelte";
+    import { onMount } from "svelte";
     import {
         isPermissionGranted,
         requestPermission,
         sendNotification,
-    } from "@tauri-apps/api/notification";
+    } from "@tauri-apps/plugin-notification";
     import Button from "./Button.svelte";
     import MaterialSymbolsSkipNextRounded from "~icons/material-symbols/skip-next-rounded";
     import MaterialSymbolsSettings from "~icons/material-symbols/settings";
@@ -13,14 +13,12 @@
     import { completedPomodoroCount } from "./store";
     import { settings } from "./settings";
 
-    export let on = true;
-
-    const dispatch = createEventDispatcher();
+    let { on = true }: { on?: boolean } = $props();
 
     let intervalID = 0;
-    let time = 0;
-    let currentState = 0;
-    let pomodoroNumber = 1;
+    let time = $state(0);
+    let currentState = $state(0);
+    let pomodoroNumber = $state(1);
 
     function updateTime() {
         time++;
@@ -40,7 +38,7 @@
                     sound: "IM",
                 });
                 currentState = SHORT_BREAK;
-            } else if (pomodoroNumber % 4 == 0) {
+            } else {
                 sendNotification({
                     title: "Time's up!",
                     body: "Time to take a long break.",
@@ -59,12 +57,13 @@
         }
         time = 0;
     }
+
     function setState(newState: number) {
         currentState = newState;
         time = 0;
     }
 
-    $: formattedTime = ((): string => {
+    const formattedTime = $derived.by((): string => {
         const displayTime = settings.countdown
             ? states[currentState].time - time
             : time;
@@ -73,7 +72,7 @@
         let result: string = (minutes < 10 ? "0" : "") + minutes;
         result += (seconds < 10 ? ":0" : ":") + seconds;
         return result;
-    })();
+    });
 
     onMount(() => {
         if (on) intervalID = setInterval(updateTime, 1000);
@@ -103,35 +102,35 @@
 </script>
 
 <div class="panel py-4 md:py-5 lg:py-6 px-2 md:px-8 grid grid-cols-12">
-    <div class="col-span-1" />
+    <div class="col-span-1"></div>
     <div class="col-span-10">
         <div class="flex justify-center space-x-1 md:space-x-4 mb-4">
             {#each states as state, i (state.name)}
                 {#if i == currentState}
-                    <TextButton class="bg-gray-600 bg-opacity-40"
+                    <TextButton class="bg-gray-600/40"
                         ><b>{state.name}</b></TextButton
                     >
                 {:else}
-                    <TextButton on:click={() => setState(i)}
+                    <TextButton onclick={() => setState(i)}
                         >{state.name}</TextButton
                     >
                 {/if}
             {/each}
         </div>
         <h1 class="text-8xl leading-tight">{formattedTime}</h1>
-        <div class="text-opacity-60 text-gray-100 pb-2">#{pomodoroNumber}</div>
+        <div class="text-gray-100/60 pb-2">#{pomodoroNumber}</div>
 
-        <Button on:click={toggleTimer} class="w-1/2"
+        <Button onclick={toggleTimer} class="w-1/2"
             >{on ? "Pause" : "Resume"}</Button
         >
     </div>
     <div class="col-span-1 flex flex-col justify-between items-end my-1">
-        <TextButton on:click={openSettings}>
+        <TextButton onclick={openSettings}>
             <MaterialSymbolsSettings
                 class="text-lg opacity-60 hover:opacity-100 transition-all"
             />
         </TextButton>
-        <TextButton on:click={moveToNextState}>
+        <TextButton onclick={moveToNextState}>
             <MaterialSymbolsSkipNextRounded
                 class="text-lg opacity-60 hover:opacity-100 transition-all"
             />

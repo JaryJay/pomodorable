@@ -1,9 +1,9 @@
 <script lang="ts">
-	let saveLocation = "";
+	let saveLocation = $state("");
 </script>
 
 <div class="">
-	<form on:submit|preventDefault={() => {}}>
+	<form onsubmit={(event) => event.preventDefault()}>
 		<input bind:value={saveLocation} />
 	</form>
 </div>

@@ -1,5 +1,5 @@
 <script lang="ts">
-    import { invoke } from "@tauri-apps/api";
+    import { invoke } from "@tauri-apps/api/core";
     import { onMount } from "svelte";
     import Button from "./Button.svelte";
     import CreateTaskForm from "./CreateTaskForm.svelte";
@@ -7,38 +7,37 @@
     import type { Task } from "./tasks";
     import { completedPomodoroCount } from "./store";
 
-    let currentTask: Task | null = null;
-    let openedTask: Task | null = null;
-    let draggedTaskIndex: number = -1;
-    let tasks: Task[] = [];
+    let currentTask: Task | null = $state(null);
+    let openedTask: Task | null = $state(null);
+    let draggedTaskIndex: number = $state(-1);
+    let tasks: Task[] = $state([]);
+    let expandNewTaskForm = $state(false);
 
     async function loadUserSettings() {
-        invoke("load_tasks")
-            .then((result: unknown) => {
-                if (result) tasks = JSON.parse(result as string) as Task[];
-            })
-            .catch((error: any) => {
-                console.error(error);
-                
-            });
+        try {
+            const result = await invoke<string>("load_tasks");
+            if (result) tasks = JSON.parse(result) as Task[];
+        } catch (error) {
+            console.error(error);
+        }
     }
 
     function save() {
-        invoke("save_data", { data: JSON.stringify(tasks) });
+        invoke("save_data", { data: JSON.stringify(tasks) }).catch(console.error);
     }
 
     onMount(() => {
         loadUserSettings();
-        completedPomodoroCount.subscribe((value) => {
+        return completedPomodoroCount.subscribe(() => {
             if (currentTask) currentTask.completedPomodoros++;
         });
     });
 
-    function addTask(task: any) {
-        if (tasks.length == 0) {
-            currentTask = task;
+    function addTask(task: Task) {
+        tasks.push(task);
+        if (tasks.length == 1) {
+            currentTask = tasks[0];
         }
-        tasks = [...tasks, task as Task];
         save();
     }
 
@@ -67,41 +66,47 @@
         }
         draggedTaskIndex = i;
     }
-
-    let expandNewTaskForm = false;
 </script>
 
-<div class="p-4 md:p-6 lg:p-8 space-y-4 bg-indigo-300 border-indigo-100 glass-morphism" class:cursor-grabbing={draggedTaskIndex != -1}>
+<div class="p-4 md:p-6 lg:p-8 space-y-4 bg-indigo-300/20 border-indigo-100/20 glass-morphism" class:cursor-grabbing={draggedTaskIndex != -1}>
     <div class="flex justify-between w-full">
         <h2 class="text-lg">Task List</h2>
         <div><button>.</button></div>
     </div>
-    <!-- svelte-ignore a11y-incorrect-aria-attribute-type -->
-    <!-- svelte-ignore a11y-no-static-element-interactions -->
-    <div class="space-y-4" on:dragover|preventDefault on:dragenter|preventDefault>
+    <div
+        class="space-y-4"
+        role="list"
+        ondragover={(event) => event.preventDefault()}
+        ondragenter={(event) => event.preventDefault()}
+    >
         {#each tasks as task, i (task.id)}
             <TaskCard
-                on:click={() => (currentTask = task)}
+                bind:task={tasks[i]}
                 selected={task == currentTask}
-                bind:task
-                on:delete={() => deleteTaskCard(i)}
-                on:complete={save}
-                on:open={() => (openedTask = task)}
-                on:close={() => (openedTask = null)}
                 opened={openedTask == task}
                 dragged={draggedTaskIndex == i}
-                on:dragstart={() => (draggedTaskIndex = i) && (openedTask = null)}
-                on:dragend={() => (draggedTaskIndex = -1) && save()}
-                on:dragover={() => onDragOver(i)}
+                ondelete={() => deleteTaskCard(i)}
+                oncomplete={save}
+                onopen={() => (openedTask = task)}
+                onclose={() => (openedTask = null)}
+                ondragstart={() => {
+                    draggedTaskIndex = i;
+                    openedTask = null;
+                }}
+                ondragend={() => {
+                    draggedTaskIndex = -1;
+                    save();
+                }}
+                ondragover={() => onDragOver(i)}
             />
         {/each}
         <CreateTaskForm
-            on:create={(event) => addTask(event.detail)}
+            oncreate={addTask}
             bind:expanded={expandNewTaskForm}
         />
         {#if !expandNewTaskForm}
             <Button
-                on:click={(event) => {
+                onclick={(event) => {
                     event.stopPropagation();
                     expandNewTaskForm = true;
                 }}

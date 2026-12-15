@@ -5,46 +5,58 @@
 	import MaterialSymbolsCheckCircleRounded from "~icons/material-symbols/check-circle-rounded";
 	import MaterialSymbolsMoreVert from "~icons/material-symbols/more-vert";
 	import TextButton from "./TextButton.svelte";
-	import { createEventDispatcher } from "svelte";
 
-	const dispatch = createEventDispatcher();
+	let {
+		task = $bindable(),
+		selected,
+		opened = false,
+		dragged = false,
+		onopen,
+		onclose,
+		oncomplete,
+		ondelete,
+		ondragstart,
+		ondragend,
+		ondragover,
+	}: {
+		task: Task;
+		selected: boolean;
+		opened?: boolean;
+		dragged?: boolean;
+		onopen?: () => void;
+		onclose?: () => void;
+		oncomplete?: () => void;
+		ondelete?: () => void;
+		ondragstart?: (event: DragEvent) => void;
+		ondragend?: (event: DragEvent) => void;
+		ondragover?: (event: DragEvent) => void;
+	} = $props();
 
-	export let task: Task;
-	export let selected: boolean;
-	export let opened = false;
-	export let dragged = false;
+	const copyTask = (t: Task): Task => JSON.parse(JSON.stringify(t));
 
-	let editTaskCopy: Task = JSON.parse(JSON.stringify(task));
+	// svelte-ignore state_referenced_locally
+	let editTaskCopy: Task = $state(copyTask(task));
 
-	let nameInput: HTMLInputElement;
-	let container: HTMLDivElement;
+	let nameInput: HTMLInputElement | undefined = $state();
 	let card: HTMLDivElement;
 
-	let dx: number;
-	let dy: number;
-
 	function onDragStart(event: DragEvent) {
-		dx = event.clientX - card.getBoundingClientRect().x;
-		dy = event.clientY - card.getBoundingClientRect().y;
-		if (event.dataTransfer) {
-			event.dataTransfer.setDragImage(card, dx, dy);
-			// event.dataTransfer.effectAllowed = "uninitialized";
-		}
+		const rect = card.getBoundingClientRect();
+		const dx = event.clientX - rect.x;
+		const dy = event.clientY - rect.y;
+		event.dataTransfer?.setDragImage(card, dx, dy);
 
-		dispatch("dragstart", event);
-	}
-
-	function onDragEnd(event: DragEvent) {
-		dispatch("dragend", event);
+		ondragstart?.(event);
 	}
 
 	function onDragOver(event: DragEvent) {
-		dispatch("dragover", event);
+		event.preventDefault();
+		ondragover?.(event);
 	}
 
 	function onOpen() {
-		dispatch("open");
-		setTimeout(() => nameInput.focus());
+		onopen?.();
+		setTimeout(() => nameInput?.focus());
 	}
 
 	function onKeyDown(event: KeyboardEvent) {
@@ -57,31 +69,26 @@
 
 	function onComplete() {
 		task.done = !task.done;
-		dispatch("complete");
-	}
-
-	function onDelete() {
-		dispatch("delete");
+		oncomplete?.();
 	}
 
 	function onCancel() {
-		dispatch("close");
-		editTaskCopy = JSON.parse(JSON.stringify(task));
+		onclose?.();
+		editTaskCopy = copyTask(task);
 	}
 
 	function onSave() {
-		dispatch("close");
+		onclose?.();
 		task = editTaskCopy;
-		editTaskCopy = JSON.parse(JSON.stringify(task));
+		editTaskCopy = copyTask(task);
 	}
 </script>
 
 <div
 	bind:this={card}
-	{...$$restProps}
 	class="transition-all glass-morphism"
 	class:opacity-30={dragged}
-	on:dragover|preventDefault={onDragOver}
+	ondragover={onDragOver}
 	role="banner"
 >
 	{#if opened}
@@ -90,25 +97,25 @@
 				<input
 					bind:value={editTaskCopy.name}
 					bind:this={nameInput}
-					on:keydown={onKeyDown}
+					onkeydown={onKeyDown}
 					placeholder="Task name"
-					class="w-full p-4 bg-transparent placeholder:text-white placeholder:text-opacity-25 border-none outline-none text-lg"
+					class="w-full p-4 bg-transparent placeholder:text-white/25 border-none outline-hidden text-lg"
 				/>
 				<div>Est Pomodoros</div>
 				<div class="flex max-h-12 space-x-2">
 					<input
 						bind:value={editTaskCopy.estimatedPomodoros}
-						on:keydown={onKeyDown}
+						onkeydown={onKeyDown}
 						type="number"
 						required
-						class="p-4 w-24 bg-indigo-200 bg-opacity-10 border-opacity-10 border-none active:border-none glass-morphism-basic"
+						class="p-4 w-24 bg-indigo-200/10 border-none active:border-none glass-morphism-basic"
 					/>
 					<button
-						on:click={() => editTaskCopy.estimatedPomodoros++}
+						onclick={() => editTaskCopy.estimatedPomodoros++}
 						tabindex="-1">+</button
 					>
 					<button
-						on:click={() =>
+						onclick={() =>
 							(editTaskCopy.estimatedPomodoros = Math.max(
 								0,
 								editTaskCopy.estimatedPomodoros - 1,
@@ -118,20 +125,20 @@
 				</div>
 			</div>
 			<div
-				class="w-full space-x-2 bg-indigo-600 bg-opacity-20 p-4 flex justify-between"
+				class="w-full space-x-2 bg-indigo-600/20 p-4 flex justify-between"
 			>
 				<TextButton
-					on:click={onDelete}
-					class="text-white text-opacity-70 hover:text-opacity-100"
+					onclick={ondelete}
+					class="text-white/70 hover:text-white"
 					>Delete</TextButton
 				>
 				<div class="space-x-2">
 					<TextButton
-						on:click={onCancel}
-						class="text-white text-opacity-70 hover:text-opacity-100"
+						onclick={onCancel}
+						class="text-white/70 hover:text-white"
 						>Cancel</TextButton
 					>
-					<Button on:click={onSave}>Save</Button>
+					<Button onclick={onSave}>Save</Button>
 				</div>
 			</div>
 		</div>
@@ -139,38 +146,38 @@
 		<div
 			class:border-black={selected}
 			class:border-l-8={selected}
-			class="flex p-4 pl-1 space-x-2 justify-between bg-indigo-300 rounded-md bg-clip-padding backdrop-filter backdrop-blur-[2px] bg-opacity-40 border-indigo-200 border-opacity-40 shadow-lg"
+			class="flex p-4 pl-1 space-x-2 justify-between bg-indigo-300/40 rounded-md bg-clip-padding backdrop-blur-[2px] border-indigo-200/40 shadow-lg"
 		>
-			<div class="flex space-x-2 flex-grow">
+			<div class="flex space-x-2 grow">
 				<div
 					class="cursor-move h-full"
 					draggable="true"
 					role="img"
-					on:dragstart={onDragStart}
-					on:dragend={onDragEnd}
+					ondragstart={onDragStart}
+					ondragend={(event) => ondragend?.(event)}
 				>
 					<MaterialSymbolsDragIndicator
 						class="text-lg opacity-80 hover:opacity-100 transition-all"
 					/>
 				</div>
 
-				<button on:click={onComplete}>
+				<button onclick={onComplete}>
 					<MaterialSymbolsCheckCircleRounded
-						class="text-6 hover:scale-120 text-white transition-all {task.done
-							? 'hover:text-opacity-95'
-							: 'text-opacity-25 hover:text-opacity-50'}"
+						class="text-6 hover:scale-120 transition-all {task.done
+							? 'text-white hover:text-white/95'
+							: 'text-white/25 hover:text-white/50'}"
 					/>
 				</button>
 
-				<button class="w-full text-left cursor-text" on:click={onOpen}>
+				<button class="w-full text-left cursor-text" onclick={onOpen}>
 					<p>{task.name}</p>
 				</button>
 			</div>
-			<div class="flex flex-grow-1 space-x-2 align-middle">
+			<div class="flex space-x-2 align-middle">
 				<p>{task.completedPomodoros} / {task.estimatedPomodoros}</p>
 				<button
-					on:click={onOpen}
-					class="hover:bg-indigo-300 rounded-full bg-opacity-40 transition-all"
+					onclick={onOpen}
+					class="hover:bg-indigo-300/40 rounded-full transition-all"
 				>
 					<MaterialSymbolsMoreVert class="text-6" />
 				</button>

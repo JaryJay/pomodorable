@@ -1,70 +1,82 @@
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
+@import "tailwindcss";
 
-@layer utilities {
-  .glass-morphism {
-    @apply rounded-md bg-clip-padding backdrop-filter backdrop-blur-sm bg-opacity-20 border border-opacity-20 shadow-lg
+@utility glass-morphism {
+  @apply rounded-md bg-clip-padding backdrop-blur-xs border shadow-lg;
+}
+
+@utility glass-morphism-basic {
+  @apply rounded-md bg-clip-padding backdrop-blur-[2px] shadow-lg;
+}
+
+@utility panel {
+  @apply bg-indigo-300/20 border-indigo-100/20 glass-morphism;
+}
+
+@layer base {
+  /*
+    Tailwind v4 changed the default border color to `currentColor` and dropped
+    `cursor: pointer` on buttons. These keep the v3 look.
+  */
+  *,
+  ::after,
+  ::before,
+  ::backdrop,
+  ::file-selector-button {
+    border-color: var(--color-gray-200, currentColor);
   }
 
-  .glass-morphism-basic {
-    @apply rounded-md bg-clip-padding backdrop-filter backdrop-blur-[2px] shadow-lg
+  button:not(:disabled),
+  [role="button"]:not(:disabled) {
+    cursor: pointer;
   }
 
-  .panel {
-    @apply bg-indigo-300 border-indigo-100 glass-morphism
-  }
-}
-
-:root {
-  font-family: Inter, system-ui, Avenir, Helvetica, Arial, sans-serif;
-  @apply leading-normal font-normal text-white bg-gray-900 antialiased;
-
-  color-scheme: light dark;
-  background: transparent;
-  /* background-color: #242424; */
-
-  text-rendering: optimizeLegibility;
-}
-
-a {
-  font-weight: 500;
-  color: #646cff;
-  text-decoration: inherit;
-}
-
-a:hover {
-  color: #535bf2;
-}
-
-html {
-  @apply overflow-hidden h-full;
-}
-
-body {
-  @apply m-0 h-full overflow-auto border-0 border-black;
-  /* Hide scroll bar */
-  -ms-overflow-style: none;  /* Internet Explorer 10+ */
-  scrollbar-width: none;  /* Firefox */
-}
-
-
-#app {
-  @apply min-h-screen my-0 mx-auto text-center bg-fixed bg-cover bg-slate-300 backdrop-blur-sm border-none rounded-none;
-  background-image: url("https://www.pixground.com/wp-content/uploads/2023/07/Abstract-Gradient-Blue-Layers-AI-Generated-4K-Wallpaper-jpg.webp");
-}
-
-@media (prefers-color-scheme: light) {
   :root {
-    color: #213547;
-    background-color: #ffffff;
+    font-family: Inter, system-ui, Avenir, Helvetica, Arial, sans-serif;
+    @apply leading-normal font-normal text-white bg-gray-900 antialiased;
+
+    color-scheme: light dark;
+    background: transparent;
+
+    text-rendering: optimizeLegibility;
+  }
+
+  a {
+    font-weight: 500;
+    color: #646cff;
+    text-decoration: inherit;
   }
 
   a:hover {
-    color: #747bff;
+    color: #535bf2;
   }
 
-  button {
-    background-color: #f9f9f9;
+  html {
+    @apply overflow-hidden h-full;
+  }
+
+  body {
+    @apply m-0 h-full overflow-auto border-0 border-black;
+    /* Hide scroll bar */
+    scrollbar-width: none;
+  }
+
+  #app {
+    @apply min-h-screen my-0 mx-auto text-center bg-fixed bg-cover bg-slate-300 backdrop-blur-xs border-none rounded-none;
+    background-image: url("./assets/background.webp");
+  }
+
+  @media (prefers-color-scheme: light) {
+    :root {
+      color: #213547;
+      background-color: #ffffff;
+    }
+
+    a:hover {
+      color: #747bff;
+    }
+
+    button {
+      background-color: #f9f9f9;
+    }
   }
 }

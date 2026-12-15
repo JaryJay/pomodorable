@@ -1,15 +1,18 @@
 <script lang="ts">
-	import { createEventDispatcher, onMount } from "svelte";
+	import { onMount } from "svelte";
 	import type { Task } from "./tasks";
 	import Button from "./Button.svelte";
-    import Timer from "./Timer.svelte";
 
-	export let expanded = false;
+	let {
+		expanded = $bindable(false),
+		oncreate,
+	}: {
+		expanded?: boolean;
+		oncreate?: (task: Task) => void;
+	} = $props();
 
 	let nameInput: HTMLInputElement;
 	let container: HTMLDivElement;
-
-	const dispatch = createEventDispatcher();
 
 	const generateNewTask = (): Task => ({
 		id: Date.now(),
@@ -19,11 +22,11 @@
 		estimatedPomodoros: 1,
 		done: false,
 	});
-	let newTask: Task = generateNewTask();
+	let newTask: Task = $state(generateNewTask());
 
 	function handleCreate() {
 		if (!newTask.estimatedPomodoros) newTask.estimatedPomodoros = 0;
-		dispatch("create", newTask);
+		oncreate?.($state.snapshot(newTask));
 		newTask = generateNewTask();
 		nameInput.focus();
 	}
@@ -34,7 +37,7 @@
 		}
 	}
 	function onKeyDown(event: KeyboardEvent) {
-		if (event.key == 'Enter') {
+		if (event.key == "Enter") {
 			handleCreate();
 		}
 	}
@@ -47,31 +50,31 @@
 <div
 	class="{!expanded
 		? 'max-h-0 overflow-clip'
-		: 'max-h-96'} transition-all flex flex-col space-y-2 items-start bg-indigo-300 border-indigo-200 glass-morphism"
+		: 'max-h-96'} transition-all flex flex-col space-y-2 items-start bg-indigo-300/20 border-indigo-200/20 glass-morphism"
 	bind:this={container}
 >
 	<div class="w-full flex flex-col items-start p-4 space-y-2">
 		<input
 			bind:value={newTask.name}
 			bind:this={nameInput}
-			on:keydown={onKeyDown}
+			onkeydown={onKeyDown}
 			placeholder="Task name"
-			class="w-full p-4 bg-transparent placeholder:text-white placeholder:text-opacity-25 border-none outline-none text-lg"
+			class="w-full p-4 bg-transparent placeholder:text-white/25 border-none outline-hidden text-lg"
 		/>
 		<div>Est Pomodoros</div>
 		<div class="flex max-h-12 space-x-2">
 			<input
 				bind:value={newTask.estimatedPomodoros}
-				on:keydown={onKeyDown}
+				onkeydown={onKeyDown}
 				type="number"
 				required
-				class="p-4 w-24 bg-indigo-200 bg-opacity-10 border-opacity-10 border-none active:border-none glass-morphism-basic"
+				class="p-4 w-24 bg-indigo-200/10 border-none active:border-none glass-morphism-basic"
 			/>
-			<button on:click={() => newTask.estimatedPomodoros++} tabindex="-1"
+			<button onclick={() => newTask.estimatedPomodoros++} tabindex="-1"
 				>+</button
 			>
 			<button
-				on:click={() =>
+				onclick={() =>
 					(newTask.estimatedPomodoros = Math.max(
 						0,
 						newTask.estimatedPomodoros - 1,
@@ -81,8 +84,8 @@
 		</div>
 	</div>
 	<div
-		class="w-full space-x-2 bg-indigo-600 bg-opacity-20 p-4 flex justify-end"
+		class="w-full space-x-2 bg-indigo-600/20 p-4 flex justify-end"
 	>
-		<Button on:click={handleCreate}>Save</Button>
+		<Button onclick={handleCreate}>Save</Button>
 	</div>
 </div>
