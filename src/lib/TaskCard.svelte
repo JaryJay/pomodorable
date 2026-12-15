@@ -165,8 +165,8 @@
 	aria-keyshortcuts={cardShortcuts}
 	onkeydown={onCardKeyDown}
 	class="group flex flex-col gap-2 p-3 pl-1 text-left rounded-md border bg-clip-padding backdrop-blur-[2px] shadow-lg transition-all outline-hidden focus-visible:ring-2 focus-visible:ring-white/80 {current
-		? 'bg-indigo-200/55 border-white/50 py-4'
-		: 'bg-indigo-300/40 border-indigo-200/40'}"
+		? 'bg-accent-200/55 border-white/50 py-4'
+		: 'bg-accent-300/40 border-accent-200/40'}"
 	class:opacity-30={dragged}
 	ondragover={onDragOver}
 >

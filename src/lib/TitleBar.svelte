@@ -56,7 +56,7 @@
 <header
     data-tauri-drag-region="deep"
     {@attach titleBar}
-    class="pointer-events-auto fixed inset-x-0 top-0 z-[60] flex h-8 select-none items-center border-b border-indigo-100/10 bg-indigo-950/30 backdrop-blur-md"
+    class="pointer-events-auto fixed inset-x-0 top-0 z-[60] flex h-8 select-none items-center border-b border-accent-100/10 bg-accent-950/30 backdrop-blur-md"
 >
     <span class="min-w-0 flex-1 truncate pl-3 text-left text-xs text-white/70 tabular-nums">{title}</span>
     <button

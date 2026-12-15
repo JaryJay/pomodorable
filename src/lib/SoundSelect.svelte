@@ -35,7 +35,7 @@
 		<Select.Portal>
 			<Select.Content
 				sideOffset={4}
-				class="z-[60] max-h-64 w-(--bits-select-anchor-width) overflow-y-auto rounded-sm border border-white/20 bg-indigo-950/90 p-1 text-sm text-white shadow-lg backdrop-blur-md outline-hidden"
+				class="z-[60] max-h-64 w-(--bits-select-anchor-width) overflow-y-auto rounded-sm border border-white/20 bg-accent-950/90 p-1 text-sm text-white shadow-lg backdrop-blur-md outline-hidden"
 			>
 				<Select.Viewport>
 					{#each items as item (item.value)}

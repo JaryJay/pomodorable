@@ -43,7 +43,7 @@
 		</p>
 		<button
 			onclick={openUpdate}
-			class="flex shrink-0 items-center gap-1 rounded-md bg-white/90 px-3 py-1.5 font-semibold text-indigo-900 hover:bg-white transition-all"
+			class="flex shrink-0 items-center gap-1 rounded-md bg-white/90 px-3 py-1.5 font-semibold text-accent-900 hover:bg-white transition-all"
 		>
 			<MaterialSymbolsDownloadRounded class="text-base" aria-hidden="true" />
 			Get {info.latest}

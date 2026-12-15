@@ -116,7 +116,7 @@
 			{#each autoStartOptions as option (option.value)}
 				<ToggleGroup.Item
 					value={option.value}
-					class="flex-1 rounded-xs py-1 text-sm transition-all data-[state=on]:bg-indigo-300/40 data-[state=on]:font-semibold data-[state=off]:text-white/70 data-[state=off]:hover:text-white"
+					class="flex-1 rounded-xs py-1 text-sm transition-all data-[state=on]:bg-accent-300/40 data-[state=on]:font-semibold data-[state=off]:text-white/70 data-[state=off]:hover:text-white"
 				>
 					{option.label}
 				</ToggleGroup.Item>

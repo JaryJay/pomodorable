@@ -1,5 +1,159 @@
 @import "tailwindcss";
 
+
+/*
+  Themes: components use `accent-*` colors, which point at the chosen theme's
+  palette (set as data-theme on <html>; indigo is the default). Backgrounds are
+  likewise set as data-background. See src/lib/rewards.ts for the catalog.
+*/
+@theme inline {
+  --color-accent-50: var(--accent-50);
+  --color-accent-100: var(--accent-100);
+  --color-accent-200: var(--accent-200);
+  --color-accent-300: var(--accent-300);
+  --color-accent-400: var(--accent-400);
+  --color-accent-500: var(--accent-500);
+  --color-accent-600: var(--accent-600);
+  --color-accent-700: var(--accent-700);
+  --color-accent-800: var(--accent-800);
+  --color-accent-900: var(--accent-900);
+  --color-accent-950: var(--accent-950);
+}
+
+:root {
+  --accent-50: var(--color-indigo-50);
+  --accent-100: var(--color-indigo-100);
+  --accent-200: var(--color-indigo-200);
+  --accent-300: var(--color-indigo-300);
+  --accent-400: var(--color-indigo-400);
+  --accent-500: var(--color-indigo-500);
+  --accent-600: var(--color-indigo-600);
+  --accent-700: var(--color-indigo-700);
+  --accent-800: var(--color-indigo-800);
+  --accent-900: var(--color-indigo-900);
+  --accent-950: var(--color-indigo-950);
+}
+:root[data-theme="rose"] {
+  --accent-50: var(--color-rose-50);
+  --accent-100: var(--color-rose-100);
+  --accent-200: var(--color-rose-200);
+  --accent-300: var(--color-rose-300);
+  --accent-400: var(--color-rose-400);
+  --accent-500: var(--color-rose-500);
+  --accent-600: var(--color-rose-600);
+  --accent-700: var(--color-rose-700);
+  --accent-800: var(--color-rose-800);
+  --accent-900: var(--color-rose-900);
+  --accent-950: var(--color-rose-950);
+}
+:root[data-theme="emerald"] {
+  --accent-50: var(--color-emerald-50);
+  --accent-100: var(--color-emerald-100);
+  --accent-200: var(--color-emerald-200);
+  --accent-300: var(--color-emerald-300);
+  --accent-400: var(--color-emerald-400);
+  --accent-500: var(--color-emerald-500);
+  --accent-600: var(--color-emerald-600);
+  --accent-700: var(--color-emerald-700);
+  --accent-800: var(--color-emerald-800);
+  --accent-900: var(--color-emerald-900);
+  --accent-950: var(--color-emerald-950);
+}
+:root[data-theme="amber"] {
+  --accent-50: var(--color-amber-50);
+  --accent-100: var(--color-amber-100);
+  --accent-200: var(--color-amber-200);
+  --accent-300: var(--color-amber-300);
+  --accent-400: var(--color-amber-400);
+  --accent-500: var(--color-amber-500);
+  --accent-600: var(--color-amber-600);
+  --accent-700: var(--color-amber-700);
+  --accent-800: var(--color-amber-800);
+  --accent-900: var(--color-amber-900);
+  --accent-950: var(--color-amber-950);
+}
+:root[data-theme="sky"] {
+  --accent-50: var(--color-sky-50);
+  --accent-100: var(--color-sky-100);
+  --accent-200: var(--color-sky-200);
+  --accent-300: var(--color-sky-300);
+  --accent-400: var(--color-sky-400);
+  --accent-500: var(--color-sky-500);
+  --accent-600: var(--color-sky-600);
+  --accent-700: var(--color-sky-700);
+  --accent-800: var(--color-sky-800);
+  --accent-900: var(--color-sky-900);
+  --accent-950: var(--color-sky-950);
+}
+:root[data-theme="fuchsia"] {
+  --accent-50: var(--color-fuchsia-50);
+  --accent-100: var(--color-fuchsia-100);
+  --accent-200: var(--color-fuchsia-200);
+  --accent-300: var(--color-fuchsia-300);
+  --accent-400: var(--color-fuchsia-400);
+  --accent-500: var(--color-fuchsia-500);
+  --accent-600: var(--color-fuchsia-600);
+  --accent-700: var(--color-fuchsia-700);
+  --accent-800: var(--color-fuchsia-800);
+  --accent-900: var(--color-fuchsia-900);
+  --accent-950: var(--color-fuchsia-950);
+}
+:root[data-theme="teal"] {
+  --accent-50: var(--color-teal-50);
+  --accent-100: var(--color-teal-100);
+  --accent-200: var(--color-teal-200);
+  --accent-300: var(--color-teal-300);
+  --accent-400: var(--color-teal-400);
+  --accent-500: var(--color-teal-500);
+  --accent-600: var(--color-teal-600);
+  --accent-700: var(--color-teal-700);
+  --accent-800: var(--color-teal-800);
+  --accent-900: var(--color-teal-900);
+  --accent-950: var(--color-teal-950);
+}
+:root[data-theme="slate"] {
+  --accent-50: var(--color-slate-50);
+  --accent-100: var(--color-slate-100);
+  --accent-200: var(--color-slate-200);
+  --accent-300: var(--color-slate-300);
+  --accent-400: var(--color-slate-400);
+  --accent-500: var(--color-slate-500);
+  --accent-600: var(--color-slate-600);
+  --accent-700: var(--color-slate-700);
+  --accent-800: var(--color-slate-800);
+  --accent-900: var(--color-slate-900);
+  --accent-950: var(--color-slate-950);
+}
+
+/* Backgrounds (the photo in #app is the default). */
+:root[data-background="dusk"] #app {
+  background-image: linear-gradient(160deg, #1e1b4b 0%, #6d28d9 45%, #f97316 100%);
+}
+:root[data-background="aurora"] #app {
+  background-image:
+    radial-gradient(at 20% 15%, rgb(34 211 238 / 0.55), transparent 50%),
+    radial-gradient(at 85% 30%, rgb(167 139 250 / 0.6), transparent 50%),
+    radial-gradient(at 50% 95%, rgb(52 211 153 / 0.5), transparent 55%),
+    linear-gradient(#0f172a, #0f172a);
+}
+:root[data-background="ocean"] #app {
+  background-image: linear-gradient(180deg, #0c4a6e 0%, #0e7490 55%, #164e63 100%);
+}
+:root[data-background="forest"] #app {
+  background-image: linear-gradient(170deg, #052e16 0%, #166534 55%, #4d7c0f 100%);
+}
+:root[data-background="sakura"] #app {
+  background-image:
+    radial-gradient(at 25% 15%, rgb(251 207 232 / 0.9), transparent 55%),
+    linear-gradient(160deg, #db2777 0%, #9333ea 100%);
+}
+:root[data-background="midnight"] #app {
+  background-image:
+    radial-gradient(rgb(255 255 255 / 0.14) 1px, transparent 1px),
+    linear-gradient(180deg, #0b1026 0%, #1e293b 100%);
+  background-size: 22px 22px, auto;
+}
+
 @utility glass-morphism {
   @apply rounded-md bg-clip-padding backdrop-blur-xs border shadow-lg;
 }
@@ -9,7 +163,7 @@
 }
 
 @utility panel {
-  @apply bg-indigo-300/20 border-indigo-100/20 glass-morphism;
+  @apply bg-accent-300/20 border-accent-100/20 glass-morphism;
 }
 
 @layer base {

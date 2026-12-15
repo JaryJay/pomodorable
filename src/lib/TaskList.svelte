@@ -345,7 +345,7 @@
 
 <svelte:window onkeydown={onWindowKeyDown} />
 
-<div class="p-4 md:p-6 lg:p-8 space-y-4 bg-indigo-300/20 border-indigo-100/20 glass-morphism" class:cursor-grabbing={draggedTaskIndex != -1}>
+<div class="p-4 md:p-6 lg:p-8 space-y-4 bg-accent-300/20 border-accent-100/20 glass-morphism" class:cursor-grabbing={draggedTaskIndex != -1}>
     <div class="flex justify-between w-full">
         <h2 class="text-lg">Task List</h2>
     </div>
