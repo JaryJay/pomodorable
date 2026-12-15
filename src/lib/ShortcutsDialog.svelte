@@ -1,50 +1,14 @@
 <script lang="ts">
 	import { Dialog } from "bits-ui";
 	import MaterialSymbolsClose from "~icons/material-symbols/close";
+	import { displayKeys, scopes, shortcuts, type Shortcut } from "./shortcuts";
 
 	let { open = $bindable(false) }: { open?: boolean } = $props();
 
-	const isMac = navigator.userAgent.includes("Mac");
-	const mod = isMac ? "⌘" : "Ctrl";
-	const alt = isMac ? "⌥" : "Alt";
-
-	/** Each shortcut: alternative key combos (each a list of keys), and what it does. */
-	const groups: { title: string; shortcuts: { keys: string[][]; action: string }[] }[] = [
-		{
-			title: "Anywhere",
-			shortcuts: [
-				{ keys: [[mod, "↵"]], action: "Start / pause the timer" },
-				{ keys: [[mod, "N"], ["N"]], action: "Add a task (N when nothing is focused)" },
-				{ keys: [[mod, "Z"]], action: "Undo" },
-				{ keys: isMac ? [["⇧", "⌘", "Z"]] : [["Ctrl", "Shift", "Z"], ["Ctrl", "Y"]], action: "Redo" },
-				{ keys: [[alt, "↑"], [alt, "↓"]], action: "Move the current task up / down" },
-				{ keys: [[mod, ","]], action: "Settings" },
-				{ keys: [[mod, "I"]], action: "Stats" },
-				{ keys: [["?"]], action: "This list" },
-			],
-		},
-		{
-			title: "On a focused task",
-			shortcuts: [
-				{ keys: [["Space"]], action: "Complete it" },
-				{ keys: [["↵"]], action: "Rename (↵ saves, Esc cancels)" },
-				{ keys: [["⇧", "↵"]], action: "Notes (Esc closes)" },
-				{ keys: [["+"], ["−"]], action: "Change the estimate" },
-				{ keys: [["⌫"]], action: "Delete it" },
-				{ keys: [["↑"], ["↓"]], action: "Previous / next task" },
-				{ keys: [["Esc"]], action: "Go to “Add a task…”" },
-			],
-		},
-		{
-			title: "In “Add a task…”",
-			shortcuts: [
-				{ keys: [["↵"]], action: "Add the task" },
-				{ keys: [["⇧", "↵"]], action: "New line (lines after the first become notes)" },
-				{ keys: [["Esc"]], action: "Clear the text" },
-				{ keys: [["↑"]], action: "Go to the last task (when empty)" },
-			],
-		},
-	];
+	const groups = scopes.map(({ scope, title }) => ({
+		title,
+		shortcuts: Object.values(shortcuts as Record<string, Shortcut>).filter((s) => s.scope === scope),
+	}));
 </script>
 
 <Dialog.Root bind:open>
@@ -68,7 +32,7 @@
 							<div class="flex items-center justify-between gap-4 text-sm">
 								<dt class="text-white/80">{shortcut.action}</dt>
 								<dd class="flex shrink-0 items-center gap-1.5">
-									{#each shortcut.keys as combo, i (i)}
+									{#each shortcut.keys.map(displayKeys) as combo, i (i)}
 										{#if i > 0}<span class="text-xs text-white/50">or</span>{/if}
 										<span class="flex gap-0.5">
 											{#each combo as key, j (j)}

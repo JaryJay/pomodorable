@@ -13,6 +13,7 @@
     import SettingsDialog from "./SettingsDialog.svelte";
     import StatsDialog from "./StatsDialog.svelte";
     import ShortcutsDialog from "./ShortcutsDialog.svelte";
+    import { matches } from "./shortcuts";
     import { settings } from "./appSettings.svelte";
     import {
         getTimer,
@@ -49,29 +50,22 @@
     const toggle = () => toggleTimer().catch(console.error);
 
     function onWindowKeyDown(event: KeyboardEvent) {
-        // ? shows all shortcuts, unless typing or another dialog is open.
-        if (event.key === "?" && !event.metaKey && !event.ctrlKey && !event.altKey) {
-            const target = event.target;
+        const target = event.target;
+        if (matches(event, "help")) {
+            // Not while typing or in another dialog.
             const typing = target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement;
             const inDialog = target instanceof Element && target.closest('[role="dialog"]');
-            if (!typing && !inDialog) {
-                event.preventDefault();
-                shortcutsOpen = true;
-            }
-            return;
-        }
-        if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return;
-        if (event.key === ",") {
-            // Cmd+, (Ctrl+, elsewhere) opens settings, like most apps.
+            if (typing || inDialog) return;
+            event.preventDefault();
+            shortcutsOpen = true;
+        } else if (matches(event, "settings")) {
             event.preventDefault();
             openSettings();
-        } else if (event.key.toLowerCase() === "i" && !settingsOpen) {
-            // Cmd+I (Ctrl+I elsewhere) opens stats ("insights").
+        } else if (matches(event, "stats") && !settingsOpen) {
             event.preventDefault();
             statsOpen = true;
-        } else if (event.key === "Enter" && !settingsOpen && !statsOpen) {
-            // Cmd+Enter starts/pauses the timer from anywhere in the app,
-            // without also submitting a focused form.
+        } else if (matches(event, "toggleTimer") && !settingsOpen && !statsOpen) {
+            // preventDefault keeps it from also submitting a focused form.
             event.preventDefault();
             toggle();
         }

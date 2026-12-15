@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { tick } from "svelte";
+	import { ariaKeys, matches, matchIndex } from "./shortcuts";
 	import { invoke } from "@tauri-apps/api/core";
 	import type { Task } from "./tasks";
 	import MaterialSymbolsDragIndicator from "~icons/material-symbols/drag-indicator";
@@ -119,43 +120,22 @@
 
 	/** Shortcuts while the card itself (not one of its controls) has focus. */
 	function onCardKeyDown(event: KeyboardEvent) {
-		if (event.target !== card || event.metaKey || event.ctrlKey) return;
-		switch (event.key) {
-			case " ":
-				oncomplete?.({ keyboard: true });
-				break;
-			case "+":
-			case "=":
-				increment();
-				break;
-			case "-":
-			case "_":
-				decrement();
-				break;
-			case "Backspace":
-			case "Delete":
-				ondelete?.({ keyboard: true });
-				break;
-			case "Enter":
-				if (event.shiftKey) openNotes();
-				else startRename();
-				break;
-			case "Escape":
-				onexit?.();
-				break;
-			case "ArrowUp":
-				if (event.altKey) onmove?.(-1);
-				else onfocusmove?.(-1);
-				break;
-			case "ArrowDown":
-				if (event.altKey) onmove?.(1);
-				else onfocusmove?.(1);
-				break;
-			default:
-				return;
-		}
+		if (event.target !== card) return;
+		const up = (i: number) => (i === 0 ? -1 : 1);
+		let i: number;
+		if (matches(event, "complete")) oncomplete?.({ keyboard: true });
+		else if ((i = matchIndex(event, "estimate")) !== -1) (i === 0 ? increment : decrement)();
+		else if (matches(event, "delete")) ondelete?.({ keyboard: true });
+		else if (matches(event, "notes")) openNotes();
+		else if (matches(event, "rename")) startRename();
+		else if (matches(event, "exit")) onexit?.();
+		else if ((i = matchIndex(event, "focus")) !== -1) onfocusmove?.(up(i));
+		else if ((i = matchIndex(event, "move")) !== -1) onmove?.(up(i));
+		else return;
 		event.preventDefault();
 	}
+
+	const cardShortcuts = ariaKeys("complete", "rename", "notes", "estimate", "delete", "focus", "move", "exit");
 
 	async function openCalendarEvent() {
 		try {
@@ -195,7 +175,7 @@
 	tabindex="0"
 	data-task-card
 	aria-label="{task.name}{task.done ? ', done' : ''}"
-	aria-keyshortcuts="Space Enter Shift+Enter Escape Backspace + - ArrowUp ArrowDown Alt+ArrowUp Alt+ArrowDown"
+	aria-keyshortcuts={cardShortcuts}
 	onkeydown={onCardKeyDown}
 	class="group flex flex-col gap-2 p-3 pl-1 text-left rounded-md bg-indigo-300/40 border border-indigo-200/40 bg-clip-padding backdrop-blur-[2px] shadow-lg transition-all outline-hidden focus-visible:ring-2 focus-visible:ring-white/80 {selected
 		? 'border-l-4 border-l-white'

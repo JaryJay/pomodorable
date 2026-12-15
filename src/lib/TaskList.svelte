@@ -8,6 +8,7 @@
     import { getTimer, type PomodoroCompleted } from "./timer";
     import { settings } from "./appSettings.svelte";
     import { History } from "./history";
+    import { ariaKeys, matches, matchIndex } from "./shortcuts";
 
     const UNDO_TOAST_MS = 5000;
 
@@ -223,14 +224,14 @@
     }
 
     function onAddInputKeyDown(event: KeyboardEvent & { currentTarget: HTMLTextAreaElement }) {
-        if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
-            // Enter adds the task; Shift+Enter adds a line (later lines become notes).
+        // Shift+Enter (newLine) is left to the textarea; later lines become notes.
+        if (matches(event, "addTask") && !event.isComposing) {
             event.preventDefault();
             event.currentTarget.form?.requestSubmit();
-        } else if (event.key === "ArrowUp" && newTaskName === "" && tasks.length > 0) {
+        } else if (matches(event, "toLastTask") && newTaskName === "" && tasks.length > 0) {
             event.preventDefault();
             focusCard(tasks.length - 1);
-        } else if (event.key === "Escape" && newTaskName !== "") {
+        } else if (matches(event, "clear") && newTaskName !== "") {
             event.preventDefault();
             newTaskName = "";
         }
@@ -302,39 +303,32 @@
     }
 
     function onWindowKeyDown(event: KeyboardEvent) {
-        // Cmd+N (Ctrl+N elsewhere) from anywhere, or plain N with nothing focused: new task.
+        const inDialog = event.target instanceof Element && event.target.closest('[role="dialog"]');
+
+        // New task: Cmd+N (Ctrl+N elsewhere) from anywhere, plain N only with nothing focused.
+        const newTask = matchIndex(event, "newTask");
         const noFocus = event.target === document.body || event.target === document.documentElement;
-        const plain = !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey;
-        const isNewTask =
-            event.key.toLowerCase() === "n" &&
-            (((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey) || (plain && noFocus));
-        if (isNewTask) {
-            if (event.target instanceof Element && event.target.closest('[role="dialog"]')) return;
+        if (newTask !== -1 && (newTask === 0 || noFocus) && !inDialog) {
             event.preventDefault();
             addInput.focus();
             return;
         }
 
-        // Option+Up/Down (Alt elsewhere) moves the current task, like moving a line in VS Code.
+        // Option+Up/Down moves the current task, like moving a line in VS Code.
         // A focused card handles this itself; this covers the current task when it isn't focused.
-        const isArrow = event.key === "ArrowUp" || event.key === "ArrowDown";
-        if (isArrow && event.altKey && !event.metaKey && !event.ctrlKey && !event.shiftKey) {
+        const move = matchIndex(event, "move");
+        if (move !== -1) {
             if (event.defaultPrevented || belongsElsewhere(event.target) || !currentTask) return;
             const index = tasks.findIndex((t) => t.id === currentTask?.id);
             if (index === -1) return;
             event.preventDefault();
-            moveTask(index, event.key === "ArrowUp" ? -1 : 1, { focus: false });
+            moveTask(index, move === 0 ? -1 : 1, { focus: false });
             return;
         }
 
-        if (!(event.metaKey || event.ctrlKey) || event.altKey) return;
-        const key = event.key.toLowerCase();
-        const isUndo = key === "z" && !event.shiftKey;
-        const isRedo = (key === "z" && event.shiftKey) || (key === "y" && event.ctrlKey);
-        if (!isUndo && !isRedo) return;
-
         // Leave text undo to text fields that have text in them.
-        if (belongsElsewhere(event.target)) return;
+        const isUndo = matches(event, "undo");
+        if (!(isUndo || matches(event, "redo")) || belongsElsewhere(event.target)) return;
         event.preventDefault();
         if (isUndo) undo();
         else redo();
@@ -408,7 +402,7 @@
             rows={newTaskName.split("\n").length}
             placeholder="Add a task…  (⌘N)"
             aria-label="New task: first line is the name, further lines are notes"
-            aria-keyshortcuts="Meta+N N Shift+Enter"
+            aria-keyshortcuts={ariaKeys("newTask", "newLine")}
             class="min-w-0 grow resize-none bg-transparent outline-hidden placeholder:text-white/50"
         ></textarea>
     </form>
