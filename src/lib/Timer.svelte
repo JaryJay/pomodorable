@@ -142,7 +142,7 @@
             {formattedTime}
         </h1>
         <div class="text-gray-100/60 pb-2">
-            #{timer?.pomodoroNumber ?? 1}{#if inOvertime}<span class="text-amber-200/80"> · overtime</span>{/if}
+            #{timer?.pomodoroNumber ?? 1}{#if inOvertime}<span class="text-amber-200/80">{" · overtime"}</span>{/if}
         </div>
 
         <div class="flex justify-center gap-2">

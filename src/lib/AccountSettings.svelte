@@ -25,8 +25,7 @@
 				<h3 class="font-semibold">Account</h3>
 				{#if account.user}
 					<p class="text-sm text-white/70">
-						Signed in as <span class="text-white">{account.profile?.displayName}</span>{#if account.user.email && account.user.email !== account.profile?.displayName}
-							({account.user.email}){/if}.
+						Signed in as <span class="text-white">{account.profile?.displayName}</span>{#if account.user.email && account.user.email !== account.profile?.displayName}{" "}({account.user.email}){/if}.
 					</p>
 					{#if status}<p class="text-sm text-white/70">{status}</p>{/if}
 				{:else}
