@@ -2,6 +2,7 @@
 	import { Dialog } from "bits-ui";
 	import MaterialSymbolsClose from "~icons/material-symbols/close";
 	import GoogleCalendarSettings from "./GoogleCalendarSettings.svelte";
+	import DiscordSettings from "./DiscordSettings.svelte";
 	import TimerSettings from "./TimerSettings.svelte";
 
 	let { open = $bindable(false) }: { open?: boolean } = $props();
@@ -22,6 +23,8 @@
 			<TimerSettings />
 			<hr class="border-white/20" />
 			<GoogleCalendarSettings />
+			<hr class="border-white/20" />
+			<DiscordSettings />
 		</Dialog.Content>
 	</Dialog.Portal>
 </Dialog.Root>

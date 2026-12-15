@@ -1,12 +1,10 @@
 // Prevents additional console window on Windows in release, DO NOT REMOVE!!
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use discord_rich_presence::{activity, DiscordIpc, DiscordIpcClient};
 use std::{
     fs::{self, File},
     io::Write,
     path::PathBuf,
-    sync::Mutex,
 };
 use tauri::{
     menu::{Menu, MenuItem},
@@ -15,28 +13,12 @@ use tauri::{
 };
 
 mod calendar_watch;
+mod discord;
 mod google;
 mod history;
 mod timer;
 
-// struct DiscordClientWrapper<'a> {
-//     client: Mutex<&'a mut DiscordIpcClient>
-// }
-
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    // let mut client = DiscordIpcClient::new("1224191406919258152")?;
-    // client.connect()?;
-    // client.set_activity(activity::Activity::new()
-    //     .state("Focusing")
-    //     .timestamps(activity::Timestamps::new()
-    //         .end(1711943202))
-    //     .details("Working on \"task name\"")
-    //     .assets(activity::Assets::new()
-    //         .large_image("image_0")
-    //         .large_text("Some placeholder text"))
-    // )?;
-    // println!("Connected to Discord!");
-
     tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
@@ -62,6 +44,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             set_linked_calendar_events
         ])
         .setup(|app| {
+            app.manage(discord::Discord::start());
             app.manage(timer::Timer::load(app.handle()));
             timer::start(app.handle().clone());
             setup_tray(app)?;
@@ -87,8 +70,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let _ = (app, event);
         });
 
-    // client.close()?;
-    // println!("Closing Discord connection...");
     Ok(())
 }
 

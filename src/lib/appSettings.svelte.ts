@@ -13,6 +13,8 @@ export interface Settings {
 	sound: string;
 	/** Show the time left next to the menu bar icon. */
 	showInMenuBar: boolean;
+	/** Show the current pomodoro on Discord (off by default: task names become public). */
+	discordPresence: boolean;
 	/** Phase lengths, in minutes. */
 	pomodoroMinutes: number;
 	shortBreakMinutes: number;
@@ -29,6 +31,7 @@ const defaults: Settings = {
 	autoStartNext: "breaks",
 	sound: "Glass",
 	showInMenuBar: true,
+	discordPresence: false,
 	pomodoroMinutes: 25,
 	shortBreakMinutes: 6.5,
 	longBreakMinutes: 12,
@@ -63,6 +66,7 @@ $effect.root(() => {
 				autoStartNext: settings.autoStartNext,
 				sound: settings.sound,
 				showInMenuBar: settings.showInMenuBar,
+				discordPresence: settings.discordPresence,
 			},
 		}).catch(console.error);
 	});

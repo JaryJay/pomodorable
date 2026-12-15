@@ -46,6 +46,8 @@ pub struct TimerConfig {
     pub sound: String,
     /// Show the time left next to the menu bar icon.
     pub show_in_menu_bar: bool,
+    /// Show the current pomodoro on Discord (Rich Presence).
+    pub discord_presence: bool,
 }
 
 impl Default for TimerConfig {
@@ -59,6 +61,7 @@ impl Default for TimerConfig {
             auto_start_next: AutoStart::Breaks,
             sound: "Glass".into(),
             show_in_menu_bar: true,
+            discord_presence: false,
         }
     }
 }
@@ -178,6 +181,33 @@ impl TimerState {
         Some(title)
     }
 
+    /// What Discord shows: the running phase with a countdown, or nothing.
+    fn discord_presence(&self) -> Option<crate::discord::Presence> {
+        if !self.config.discord_presence {
+            return None;
+        }
+        let ends_at_ms = Some(self.ends_at?.timestamp_millis()); // nothing while paused
+        Some(match self.phase {
+            Phase::Pomodoro => crate::discord::Presence {
+                details: match &self.current_task {
+                    Some(task) => format!("Focusing on “{}”", task.name),
+                    None => "Focusing".into(),
+                },
+                state: format!("Pomodoro #{}", self.pomodoro_number),
+                ends_at_ms,
+            },
+            Phase::ShortBreak | Phase::LongBreak => crate::discord::Presence {
+                details: if self.phase == Phase::LongBreak {
+                    "On a long break".into()
+                } else {
+                    "On a short break".into()
+                },
+                state: format!("After pomodoro #{}", self.pomodoro_number),
+                ends_at_ms,
+            },
+        })
+    }
+
     /// Applies new settings, keeping the time already spent in the current phase.
     fn configure(&mut self, config: TimerConfig, now: DateTime<Utc>) {
         let elapsed = self.config.duration_ms(self.phase) - self.remaining_ms(now);
@@ -273,13 +303,9 @@ impl Timer {
         Self::snapshot_of(&self.state.lock().unwrap(), Utc::now())
     }
 
-    pub fn current_task(&self) -> Option<CurrentTask> {
-        self.state.lock().unwrap().current_task.clone()
-    }
-
-    /// Runs `f` on the state, then saves it and tells the frontend.
+    /// Runs `f` on the state, then saves it and tells the frontend (and Discord).
     pub fn update(&self, app: &AppHandle, f: impl FnOnce(&mut TimerStateHandle)) {
-        let snapshot = {
+        let (snapshot, presence) = {
             let mut state = self.state.lock().unwrap();
             let now = Utc::now();
             f(&mut TimerStateHandle {
@@ -289,9 +315,10 @@ impl Timer {
             if let (Some(path), Ok(json)) = (state_path(app), serde_json::to_string(&*state)) {
                 let _ = fs::write(path, json);
             }
-            Self::snapshot_of(&state, now)
+            (Self::snapshot_of(&state, now), state.discord_presence())
         };
         let _ = app.emit("timer-state", snapshot);
+        app.state::<crate::discord::Discord>().set(presence);
         self.refresh_menu_bar(app);
     }
 
@@ -545,6 +572,22 @@ mod tests {
         t.config.show_in_menu_bar = true;
         t.enter_phase(Phase::ShortBreak, true, at(100));
         assert_eq!(t.menu_bar_title(at(100)).as_deref(), Some("☕ 05:00"));
+    }
+
+    #[test]
+    fn discord_shows_only_a_running_phase_when_enabled() {
+        let mut t = timer();
+        t.start(at(0));
+        assert_eq!(t.discord_presence(), None, "off by default");
+
+        t.config.discord_presence = true;
+        t.current_task = Some(CurrentTask { id: 1, name: "Write report".into() });
+        let p = t.discord_presence().unwrap();
+        assert_eq!(p.details, "Focusing on “Write report”");
+        assert_eq!(p.ends_at_ms, Some(at(25 * 60).timestamp_millis()));
+
+        t.pause(at(60));
+        assert_eq!(t.discord_presence(), None, "nothing while paused");
     }
 
     #[test]
