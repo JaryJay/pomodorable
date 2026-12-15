@@ -21,9 +21,19 @@ mod timer;
 mod updates;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
-        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_opener::init());
+    // Windows draws our own title bar (see TitleBar.svelte). This puts an invisible
+    // native window over its maximize button so hovering it shows the Windows 11
+    // Snap Layouts flyout, which a webview can't trigger by itself.
+    #[cfg(windows)]
+    let builder = builder.plugin(
+        tauri_plugin_snap_layout::init()
+            .button_id("titlebar-maximize")
+            .build(),
+    );
+    builder
         .manage(google::GoogleState::default())
         .manage(calendar_watch::CalendarQueue::default())
         .manage(updates::UpdateCache::default())

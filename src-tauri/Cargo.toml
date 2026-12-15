@@ -28,3 +28,7 @@ getrandom = "0.4"
 url = "2"
 tauri-plugin-opener = "2.7"
 chrono = { version = "0.4", features = ["serde"] }
+
+# Windows 11 Snap Layouts for the custom title bar's maximize button.
+[target.'cfg(windows)'.dependencies]
+tauri-plugin-snap-layout = "1.0"
