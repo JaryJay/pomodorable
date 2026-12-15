@@ -42,7 +42,7 @@ pub struct TimerConfig {
     pub long_break_interval: u32,
     pub start_on_launch: bool,
     pub auto_start_next: AutoStart,
-    /// Notification sound: a system sound name (e.g. "Glass"), or "none".
+    /// Notification sound: the app's own sound, a system sound name (e.g. "Glass"), or "none".
     pub sound: String,
     /// How loud the sound plays: 1.0 is the sound's normal volume, above that louder.
     #[serde(default = "default_volume")]
@@ -69,7 +69,7 @@ impl Default for TimerConfig {
             long_break_interval: 4,
             start_on_launch: false,
             auto_start_next: AutoStart::Breaks,
-            sound: "Glass".into(),
+            sound: DEFAULT_SOUND.into(),
             sound_volume: default_volume(),
             show_in_menu_bar: true,
             discord_presence: false,
@@ -514,7 +514,8 @@ fn notify(app: &AppHandle, title: &str, body: &str, sound: &str, volume: f64) {
     let mut builder = app.notification().builder().title(title).body(body);
     // The app plays the sound itself, so it works even when notifications are
     // blocked (and in dev builds, whose notifications the OS files under the terminal).
-    if !play_sound(sound, volume) && is_sound(sound) {
+    // Only system sounds can fall back to the notification's own sound.
+    if !play_sound(sound, volume) && is_sound(sound) && sound != APP_SOUND {
         builder = builder.sound(sound);
     }
     let _ = builder.show();
@@ -539,14 +540,30 @@ fn sound_dir() -> Option<(PathBuf, &'static str)> {
     None
 }
 
-/// The system sound a fresh install uses on this platform.
-const DEFAULT_SOUND: &str = if cfg!(target_os = "windows") {
-    "Windows Notify System Generic"
-} else if cfg!(target_os = "linux") {
-    "complete"
-} else {
-    "Glass"
-};
+/// The app's own sound (src-tauri/sounds/marimba.wav, synthesized, not a sample):
+/// the default everywhere, so every platform sounds the same out of the box.
+pub const APP_SOUND: &str = "Pomodorable Marimba";
+const SOUND_WAV: &[u8] = include_bytes!("../sounds/marimba.wav");
+const DEFAULT_SOUND: &str = APP_SOUND;
+
+/// Where the app's sound was written to disk, for the system player to play.
+static SOUND_PATH: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// Writes the app's sound to its cache folder (once per launch), since
+/// the system players need a file.
+pub fn install_sounds(app: &AppHandle) {
+    let dir = app.path().app_cache_dir().unwrap_or_else(|_| std::env::temp_dir());
+    let path = dir.join("marimba.wav");
+    let current = fs::read(&path).is_ok_and(|bytes| bytes == SOUND_WAV);
+    if current || (fs::create_dir_all(&dir).is_ok() && fs::write(&path, SOUND_WAV).is_ok()) {
+        let _ = SOUND_PATH.set(path);
+    }
+}
+
+/// Every notification sound on this platform: the app's own, then system sounds.
+fn available_sounds() -> Vec<String> {
+    std::iter::once(APP_SOUND.to_string()).chain(system_sounds()).collect()
+}
 
 /// The system sounds available on this platform, by name.
 fn system_sounds() -> Vec<String> {
@@ -567,6 +584,9 @@ fn system_sounds() -> Vec<String> {
 
 /// Path of a system sound by name, if it exists. Only plain names: the sound comes from the webview.
 fn sound_path(sound: &str) -> Option<PathBuf> {
+    if sound == APP_SOUND {
+        return SOUND_PATH.get().cloned();
+    }
     if !is_sound(sound)
         || !sound.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | '-' | '_'))
     {
@@ -636,13 +656,7 @@ pub struct SoundList {
 /// The notification sounds this platform offers, and which one to use by default.
 #[tauri::command]
 pub fn list_notification_sounds() -> SoundList {
-    let sounds = system_sounds();
-    let default = if sounds.iter().any(|s| s == DEFAULT_SOUND) {
-        DEFAULT_SOUND.to_string()
-    } else {
-        sounds.first().cloned().unwrap_or_else(|| "none".to_string())
-    };
-    SoundList { sounds, default }
+    SoundList { sounds: available_sounds(), default: DEFAULT_SOUND.to_string() }
 }
 
 /// Ticks the timer from a background task, independent of the webview.
@@ -736,6 +750,18 @@ mod tests {
         t.start(at(600));
         assert_eq!(t.remaining_ms(at(660)), 23 * 60_000);
         assert_eq!(t.remaining_ms(at(10_000)), 0);
+    }
+
+    #[test]
+    fn the_apps_sound_is_the_default_everywhere_and_long_enough_to_notice() {
+        assert_eq!(TimerConfig::default().sound, APP_SOUND);
+        assert_eq!(list_notification_sounds().sounds.first().map(String::as_str), Some(APP_SOUND));
+        assert_eq!(list_notification_sounds().default, APP_SOUND);
+        // A 16-bit mono 44.1 kHz WAV: the data after the 44-byte header sets its length.
+        assert_eq!(&SOUND_WAV[..4], b"RIFF");
+        assert_eq!(&SOUND_WAV[8..12], b"WAVE");
+        let seconds = (SOUND_WAV.len() - 44) as f64 / (2.0 * 44_100.0);
+        assert!(seconds >= 1.5, "the sound is {seconds:.2} s");
     }
 
     #[test]

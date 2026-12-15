@@ -31,7 +31,7 @@ const defaults: Settings = {
 	countdown: true,
 	startOnLaunch: false,
 	autoStartNext: "breaks",
-	sound: "Glass",
+	sound: "Pomodorable Marimba",
 	soundVolume: 1,
 	showInMenuBar: true,
 	discordPresence: false,

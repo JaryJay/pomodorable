@@ -5,7 +5,7 @@
 	import MaterialSymbolsCheckRounded from "~icons/material-symbols/check-rounded";
 	import MaterialSymbolsVolumeUpOutline from "~icons/material-symbols/volume-up-outline";
 
-	let { value = $bindable("Glass"), volume = 1 }: { value?: string; volume?: number } = $props();
+	let { value = $bindable("Pomodorable Marimba"), volume = 1 }: { value?: string; volume?: number } = $props();
 
 	/** The system sounds this platform offers, from the backend. */
 	let systemSounds = $state<string[]>([]);

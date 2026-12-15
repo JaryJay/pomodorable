@@ -52,6 +52,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ])
         .setup(|app| {
             app.manage(discord::Discord::start());
+            timer::install_sounds(app.handle());
             app.manage(timer::Timer::load(app.handle()));
             timer::start(app.handle().clone());
             setup_tray(app)?;
