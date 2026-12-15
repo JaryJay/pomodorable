@@ -45,6 +45,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             google_status,
             google_connect,
             google_disconnect,
+            account_google_id_token,
             take_calendar_changes,
             history::get_history,
             rewards::get_wallet,
@@ -203,6 +204,13 @@ fn google_status(app_handle: AppHandle) -> google::GoogleStatus {
 #[tauri::command]
 async fn google_connect(app_handle: AppHandle) -> Result<(), String> {
     google::connect(&app_handle).await
+}
+
+/// Signs in with Google for a Pomodorable account; returns the ID token to trade
+/// for an account session (see src/lib/sync/account.svelte.ts).
+#[tauri::command]
+async fn account_google_id_token(app_handle: AppHandle) -> Result<String, String> {
+    google::sign_in_id_token(&app_handle).await
 }
 
 #[tauri::command]

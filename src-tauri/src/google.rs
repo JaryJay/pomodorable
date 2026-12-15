@@ -25,6 +25,8 @@ const TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
 const REVOKE_URL: &str = "https://oauth2.googleapis.com/revoke";
 const EVENTS_URL: &str = "https://www.googleapis.com/calendar/v3/calendars/primary/events";
 const SCOPE: &str = "https://www.googleapis.com/auth/calendar.events.readonly";
+/// For signing in to a Pomodorable account: who you are, nothing else.
+const ACCOUNT_SCOPE: &str = "openid email profile";
 
 pub const CLIENT_FILE: &str = "google_oauth_client.json";
 const TOKEN_FILE: &str = "google_token.json";
@@ -58,6 +60,8 @@ struct TokenResponse {
     access_token: String,
     expires_in: i64,
     refresh_token: Option<String>,
+    /// Present when the "openid" scope was asked for.
+    id_token: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -196,66 +200,16 @@ pub fn status(app: &AppHandle) -> GoogleStatus {
     }
 }
 
+/// What a browser sign-in is for: it sets the scope and the page shown afterwards.
+#[derive(Clone, Copy)]
+enum Purpose {
+    Calendar,
+    Account,
+}
+
 /// Runs the browser sign-in and stores the resulting tokens.
 pub async fn connect(app: &AppHandle) -> Result<(), String> {
-    let client = load_client(app)?;
-
-    let listener = TcpListener::bind("127.0.0.1:0")
-        .await
-        .map_err(|e| e.to_string())?;
-    let port = listener.local_addr().map_err(|e| e.to_string())?.port();
-    let redirect_uri = format!("http://127.0.0.1:{port}");
-
-    let verifier = random_urlsafe(32)?;
-    let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
-    let state = random_urlsafe(16)?;
-
-    let auth_url = url::Url::parse_with_params(
-        AUTH_URL,
-        &[
-            ("client_id", client.client_id.as_str()),
-            ("redirect_uri", redirect_uri.as_str()),
-            ("response_type", "code"),
-            ("scope", SCOPE),
-            ("code_challenge", challenge.as_str()),
-            ("code_challenge_method", "S256"),
-            ("state", state.as_str()),
-            ("access_type", "offline"),
-            ("prompt", "consent"),
-        ],
-    )
-    .map_err(|e| e.to_string())?;
-
-    app.opener()
-        .open_url(auth_url.as_str(), None::<&str>)
-        .map_err(|e| e.to_string())?;
-
-    let code = tokio::time::timeout(
-        Duration::from_secs(300),
-        wait_for_redirect(&listener, &state),
-    )
-    .await
-    .map_err(|_| "Timed out waiting for Google sign-in.".to_string())??;
-
-    let response: TokenResponse = http()
-        .post(TOKEN_URL)
-        .form(&[
-            ("code", code.as_str()),
-            ("client_id", client.client_id.as_str()),
-            ("client_secret", client.client_secret.as_str()),
-            ("redirect_uri", redirect_uri.as_str()),
-            ("grant_type", "authorization_code"),
-            ("code_verifier", verifier.as_str()),
-        ])
-        .send()
-        .await
-        .map_err(|e| e.to_string())?
-        .error_for_status()
-        .map_err(|e| format!("Token exchange failed: {e}"))?
-        .json()
-        .await
-        .map_err(|e| e.to_string())?;
-
+    let response = authorize(app, Purpose::Calendar).await?;
     let refresh_token = response
         .refresh_token
         .ok_or("Google did not return a refresh token.")?;
@@ -272,8 +226,87 @@ pub async fn connect(app: &AppHandle) -> Result<(), String> {
     )
 }
 
+/// Signs in with Google for a Pomodorable account and returns Google's ID token
+/// (a short-lived proof of who you are), which the app trades for an account
+/// session. Nothing is stored here: the account session is kept by the app.
+pub async fn sign_in_id_token(app: &AppHandle) -> Result<String, String> {
+    authorize(app, Purpose::Account)
+        .await?
+        .id_token
+        .ok_or_else(|| "Google did not return an ID token.".to_string())
+}
+
+/// Opens Google's sign-in page in the browser and exchanges the result for tokens.
+async fn authorize(app: &AppHandle, purpose: Purpose) -> Result<TokenResponse, String> {
+    let client = load_client(app)?;
+
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .map_err(|e| e.to_string())?;
+    let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+    let redirect_uri = format!("http://127.0.0.1:{port}");
+
+    let verifier = random_urlsafe(32)?;
+    let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
+    let state = random_urlsafe(16)?;
+
+    let auth_url = url::Url::parse_with_params(
+        AUTH_URL,
+        [
+            ("client_id", client.client_id.as_str()),
+            ("redirect_uri", redirect_uri.as_str()),
+            ("response_type", "code"),
+            ("code_challenge", challenge.as_str()),
+            ("code_challenge_method", "S256"),
+            ("state", state.as_str()),
+        ]
+        .into_iter()
+        .chain(match purpose {
+            // A refresh token, to keep reading the calendar.
+            Purpose::Calendar => [("scope", SCOPE), ("access_type", "offline"), ("prompt", "consent")],
+            // Just an ID token; let the user pick which Google account.
+            Purpose::Account => [("scope", ACCOUNT_SCOPE), ("access_type", "online"), ("prompt", "select_account")],
+        }),
+    )
+    .map_err(|e| e.to_string())?;
+
+    app.opener()
+        .open_url(auth_url.as_str(), None::<&str>)
+        .map_err(|e| e.to_string())?;
+
+    let code = tokio::time::timeout(
+        Duration::from_secs(300),
+        wait_for_redirect(&listener, &state, purpose),
+    )
+    .await
+    .map_err(|_| "Timed out waiting for Google sign-in.".to_string())??;
+
+    http()
+        .post(TOKEN_URL)
+        .form(&[
+            ("code", code.as_str()),
+            ("client_id", client.client_id.as_str()),
+            ("client_secret", client.client_secret.as_str()),
+            ("redirect_uri", redirect_uri.as_str()),
+            ("grant_type", "authorization_code"),
+            ("code_verifier", verifier.as_str()),
+        ])
+        .send()
+        .await
+        .map_err(|e| e.to_string())?
+        .error_for_status()
+        .map_err(|e| format!("Token exchange failed: {e}"))?
+        .json()
+        .await
+        .map_err(|e| e.to_string())
+}
+
 /// Accepts loopback connections until one carries the OAuth redirect, and returns its code.
-async fn wait_for_redirect(listener: &TcpListener, expected_state: &str) -> Result<String, String> {
+async fn wait_for_redirect(
+    listener: &TcpListener,
+    expected_state: &str,
+    purpose: Purpose,
+) -> Result<String, String> {
     loop {
         let (mut stream, _) = listener.accept().await.map_err(|e| e.to_string())?;
         let mut buf = vec![0u8; 8192];
@@ -304,10 +337,13 @@ async fn wait_for_redirect(listener: &TcpListener, expected_state: &str) -> Resu
             Ok(params["code"].clone())
         };
 
-        let message = if result.is_ok() {
-            "Pomodorable is connected to Google Calendar. You can close this tab."
-        } else {
-            "Pomodorable could not connect to Google Calendar. You can close this tab and try again."
+        let message = match (purpose, result.is_ok()) {
+            (Purpose::Calendar, true) => "Pomodorable is connected to Google Calendar. You can close this tab.",
+            (Purpose::Calendar, false) => {
+                "Pomodorable could not connect to Google Calendar. You can close this tab and try again."
+            }
+            (Purpose::Account, true) => "You're signed in to Pomodorable. You can close this tab.",
+            (Purpose::Account, false) => "Pomodorable could not sign you in. You can close this tab and try again.",
         };
         let body = format!(
             "<!doctype html><meta charset=utf-8><title>Pomodorable</title>\
