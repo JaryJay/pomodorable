@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { tick } from "svelte";
 	import { invoke } from "@tauri-apps/api/core";
 	import type { Task } from "./tasks";
 	import MaterialSymbolsDragIndicator from "~icons/material-symbols/drag-indicator";
@@ -8,6 +9,7 @@
 	import MaterialSymbolsAddRounded from "~icons/material-symbols/add-rounded";
 	import MaterialSymbolsRemoveRounded from "~icons/material-symbols/remove-rounded";
 	import MaterialSymbolsTimerOutline from "~icons/material-symbols/timer-outline";
+	import MaterialSymbolsNotesRounded from "~icons/material-symbols/notes-rounded";
 
 	let {
 		task = $bindable(),
@@ -51,6 +53,35 @@
 
 	let card: HTMLDivElement;
 	let nameInput: HTMLInputElement;
+	let notesInput: HTMLTextAreaElement | undefined = $state();
+	let notesOpen = $state(false);
+	const hasNotes = $derived(!!task.description?.trim());
+	const notesPreview = $derived(task.description?.trim().split("\n")[0] ?? "");
+
+	async function openNotes() {
+		notesOpen = true;
+		await tick();
+		notesInput?.focus();
+	}
+
+	function commitNotes(textarea: HTMLTextAreaElement) {
+		const description = textarea.value.replace(/\s+$/, "");
+		if (description !== (task.description ?? "")) onupdate?.({ description });
+	}
+
+	/** Saves and hides the notes. (A removed textarea doesn't reliably fire blur.) */
+	function closeNotes() {
+		if (notesInput) commitNotes(notesInput);
+		notesOpen = false;
+	}
+
+	function onNotesKeyDown(event: KeyboardEvent) {
+		if (event.key === "Escape") {
+			event.preventDefault();
+			closeNotes();
+			card.focus();
+		}
+	}
 
 	function onDragStart(event: DragEvent) {
 		const rect = card.getBoundingClientRect();
@@ -106,7 +137,8 @@
 				ondelete?.({ keyboard: true });
 				break;
 			case "Enter":
-				startRename();
+				if (event.shiftKey) openNotes();
+				else startRename();
 				break;
 			case "Escape":
 				onexit?.();
@@ -163,9 +195,9 @@
 	tabindex="0"
 	data-task-card
 	aria-label="{task.name}{task.done ? ', done' : ''}"
-	aria-keyshortcuts="Space Enter Escape Backspace + - ArrowUp ArrowDown Alt+ArrowUp Alt+ArrowDown"
+	aria-keyshortcuts="Space Enter Shift+Enter Escape Backspace + - ArrowUp ArrowDown Alt+ArrowUp Alt+ArrowDown"
 	onkeydown={onCardKeyDown}
-	class="group flex items-center gap-2 p-3 pl-1 rounded-md bg-indigo-300/40 border border-indigo-200/40 bg-clip-padding backdrop-blur-[2px] shadow-lg transition-all outline-hidden focus-visible:ring-2 focus-visible:ring-white/80 {selected
+	class="group flex flex-col gap-2 p-3 pl-1 rounded-md bg-indigo-300/40 border border-indigo-200/40 bg-clip-padding backdrop-blur-[2px] shadow-lg transition-all outline-hidden focus-visible:ring-2 focus-visible:ring-white/80 {selected
 		? 'border-l-4 border-l-white'
 		: ''}"
 	class:opacity-30={dragged}
@@ -173,6 +205,7 @@
 	onfocusin={onselect}
 	ondragover={onDragOver}
 >
+	<div class="flex items-center gap-2">
 	<div
 		class="cursor-move self-stretch flex items-center"
 		draggable="true"
@@ -199,17 +232,22 @@
 		/>
 	</button>
 
-	<input
-		bind:this={nameInput}
-		tabindex="-1"
-		value={task.name}
-		onblur={(event) => commitName(event.currentTarget)}
-		onkeydown={onNameKeyDown}
-		aria-label="Task name"
-		class="min-w-0 grow bg-transparent outline-hidden rounded-xs px-1 -mx-1 cursor-text focus:bg-black/15 {task.done
-			? 'line-through text-white/50'
-			: ''}"
-	/>
+	<div class="min-w-0 grow flex flex-col">
+		<input
+			bind:this={nameInput}
+			tabindex="-1"
+			value={task.name}
+			onblur={(event) => commitName(event.currentTarget)}
+			onkeydown={onNameKeyDown}
+			aria-label="Task name"
+			class="min-w-0 bg-transparent outline-hidden rounded-xs px-1 -mx-1 cursor-text focus:bg-black/15 {task.done
+				? 'line-through text-white/50'
+				: ''}"
+		/>
+		{#if hasNotes && !notesOpen}
+			<span class="truncate text-xs text-white/60">{notesPreview}</span>
+		{/if}
+	</div>
 
 	{#if task.calendarEventId}
 		<button
@@ -222,6 +260,17 @@
 			<MaterialSymbolsEventOutline class="text-base" />
 		</button>
 	{/if}
+
+	<button
+		onclick={() => (notesOpen ? closeNotes() : openNotes())}
+		tabindex="-1"
+		title={notesOpen ? "Hide notes" : hasNotes ? "Show notes (Shift+Enter)" : "Add notes (Shift+Enter)"}
+		aria-label={notesOpen ? "Hide notes" : "Notes"}
+		aria-expanded={notesOpen}
+		class="{iconButton} shrink-0 {hasNotes || notesOpen ? '' : revealOnHover}"
+	>
+		<MaterialSymbolsNotesRounded class="text-base" />
+	</button>
 
 	<div class="flex items-center gap-0.5 shrink-0">
 		<button onclick={decrement} tabindex="-1" aria-label="Decrease estimate" title="Decrease estimate" class="{iconButton} {revealOnHover}">
@@ -259,4 +308,18 @@
 	>
 		<MaterialSymbolsDeleteOutline class="text-lg" />
 	</button>
+	</div>
+
+	{#if notesOpen}
+		<textarea
+			bind:this={notesInput}
+			value={task.description ?? ""}
+			onblur={(event) => commitNotes(event.currentTarget)}
+			onkeydown={onNotesKeyDown}
+			placeholder="Notes…"
+			aria-label="Notes for {task.name}"
+			rows="3"
+			class="ml-7 resize-y rounded-xs bg-black/15 p-2 text-sm outline-hidden placeholder:text-white/40 focus:bg-black/25"
+		></textarea>
+	{/if}
 </div>
