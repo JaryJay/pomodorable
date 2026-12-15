@@ -17,6 +17,7 @@ mod discord;
 mod google;
 mod history;
 mod timer;
+mod updates;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     tauri::Builder::default()
@@ -24,6 +25,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .plugin(tauri_plugin_opener::init())
         .manage(google::GoogleState::default())
         .manage(calendar_watch::CalendarQueue::default())
+        .manage(updates::UpdateCache::default())
         .invoke_handler(tauri::generate_handler![
             load_tasks,
             save_data,
@@ -34,6 +36,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             take_calendar_changes,
             history::get_history,
             timer::timer_get,
+            updates::check_for_update,
+            updates::open_update,
             timer::timer_get_config,
             timer::timer_toggle,
             timer::timer_set_phase,
