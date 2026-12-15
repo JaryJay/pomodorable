@@ -19,6 +19,9 @@ export interface Settings {
 	discordPresence: boolean;
 	/** When a pomodoro's time is up, keep counting until "Take break". */
 	allowOvertime: boolean;
+	/** Accent palette and background, from the shop (see rewards.svelte.ts). */
+	theme: string;
+	background: string;
 	/** Phase lengths, in minutes. */
 	pomodoroMinutes: number;
 	shortBreakMinutes: number;
@@ -38,6 +41,8 @@ const defaults: Settings = {
 	showInMenuBar: true,
 	discordPresence: false,
 	allowOvertime: false,
+	theme: "indigo",
+	background: "photo",
 	pomodoroMinutes: 25,
 	shortBreakMinutes: 6.5,
 	longBreakMinutes: 12,

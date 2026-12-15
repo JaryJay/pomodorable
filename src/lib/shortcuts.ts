@@ -41,6 +41,7 @@ export const shortcuts = {
 	redo: { scope: "anywhere", action: "Redo", keys: ["Mod+Shift+Z"], aliases: ["Ctrl+Y"] },
 	settings: { scope: "anywhere", action: "Settings", keys: ["Mod+,"] },
 	stats: { scope: "anywhere", action: "Stats", keys: ["Mod+I"] },
+	shop: { scope: "anywhere", action: "Shop (spend XP)", keys: ["Mod+S"] },
 	help: { scope: "anywhere", action: "This list", keys: ["?"] },
 
 	// On a focused task

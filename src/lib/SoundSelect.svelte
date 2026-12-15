@@ -4,6 +4,7 @@
 	import MaterialSymbolsExpandMoreRounded from "~icons/material-symbols/expand-more-rounded";
 	import MaterialSymbolsCheckRounded from "~icons/material-symbols/check-rounded";
 	import MaterialSymbolsVolumeUpOutline from "~icons/material-symbols/volume-up-outline";
+	import { rewards, soundAvailable } from "./rewards.svelte";
 
 	let { value = $bindable("Pomodorable Marimba"), volume = 1 }: { value?: string; volume?: number } = $props();
 
@@ -16,7 +17,11 @@
 			if (value !== "none" && !list.sounds.includes(value)) value = list.default;
 		})
 		.catch(console.error);
-	const items = $derived([{ value: "none", label: "None" }, ...systemSounds.map((s) => ({ value: s, label: s }))]);
+	// The app's own sounds show once bought in the shop (all of them until the wallet loads).
+	const items = $derived([
+		{ value: "none", label: "None" },
+		...systemSounds.filter((s) => !rewards.wallet || soundAvailable(s) || s === value).map((s) => ({ value: s, label: s })),
+	]);
 	const label = $derived(items.find((i) => i.value === value)?.label ?? value);
 
 	const preview = () =>
