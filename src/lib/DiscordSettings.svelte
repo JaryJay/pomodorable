@@ -11,8 +11,8 @@
 		<div>
 			<Label.Root for="discord-presence" class="font-semibold">Discord status</Label.Root>
 			<p class="text-sm text-white/70">
-				While a pomodoro runs, show “Focusing on <i>task</i>” with a countdown on your
-				Discord profile. Task names are visible to anyone who can see your profile.
+				While the timer runs, show your current task and a countdown on your Discord
+				profile. Task names are visible to anyone who can see your profile.
 			</p>
 		</div>
 	</div>
