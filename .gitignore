@@ -44,3 +44,7 @@ target/
 # Google OAuth client secret downloads
 client_secret*.json
 google_oauth_client.json
+
+# Claude Code: per-user settings and agent worktrees
+.claude/settings.local.json
+.claude/worktrees/
