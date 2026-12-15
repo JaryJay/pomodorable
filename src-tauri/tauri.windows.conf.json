@@ -1,0 +1,19 @@
+{
+  "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
+  "app": {
+    "windows": [
+      {
+        "decorations": false,
+        "shadow": true,
+        "fullscreen": false,
+        "height": 600,
+        "resizable": true,
+        "title": "Pomodorable",
+        "transparent": false,
+        "width": 800,
+        "useHttpsScheme": true,
+        "dragDropEnabled": false
+      }
+    ]
+  }
+}
