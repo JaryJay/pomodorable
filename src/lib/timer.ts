@@ -44,7 +44,9 @@ export const skipPhase = () => invoke("timer_skip");
 /** Milliseconds left in the phase right now; negative in overtime. */
 export function remainingMs(snapshot: TimerSnapshot, now = Date.now()): number {
 	if (!snapshot.running || snapshot.endsAt === null) return snapshot.remainingMs;
-	const remaining = snapshot.endsAt - now;
+	// `now` can be a moment older than the snapshot (it's redrawn every 250 ms), which
+	// right after starting would put the time left above the full length: "25:01".
+	const remaining = Math.min(snapshot.endsAt - now, snapshot.durationMs);
 	return snapshot.overtimeAllowed ? remaining : Math.max(0, remaining);
 }
 

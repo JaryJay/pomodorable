@@ -90,7 +90,11 @@
         let unlisten: (() => void) | undefined;
         let destroyed = false;
         (async () => {
-            const stop = await listen<TimerSnapshot>("timer-state", (event) => (timer = event.payload));
+            const stop = await listen<TimerSnapshot>("timer-state", (event) => {
+                // Read the clock now too, or the first frame uses a time from before the change.
+                now = Date.now();
+                timer = event.payload;
+            });
             if (destroyed) return stop();
             unlisten = stop;
             timer = await getTimer();
