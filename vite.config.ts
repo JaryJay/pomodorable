@@ -27,8 +27,9 @@ export default defineConfig({
       ignored: ['**/src-tauri/**'],
     },
   },
-  // to access the Tauri environment variables set by the CLI with information about the current target
-  envPrefix: ['VITE_', 'TAURI_ENV_*'],
+  // to access the Tauri environment variables set by the CLI with information about the current target.
+  // Prefixes are matched literally: "TAURI_ENV_*" (from Tauri's template) matches nothing.
+  envPrefix: ['VITE_', 'TAURI_ENV_'],
   build: {
     // Tauri uses Chromium on Windows and WebKit on macOS and Linux
     target: process.env.TAURI_ENV_PLATFORM == 'windows' ? 'chrome105' : 'safari13',

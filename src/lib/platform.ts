@@ -1,9 +1,8 @@
-import { isMac } from "./shortcuts";
+import { isMac, platform } from "./shortcuts";
 
 export { isMac };
 
-/** Fixed at build time, like isMac. */
-export const isWindows = import.meta.env.TAURI_ENV_PLATFORM === "windows";
+export const isWindows = platform === "windows";
 
 /** What people call the place the tray icon lives. */
 export const trayName = isMac ? "menu bar" : "system tray";

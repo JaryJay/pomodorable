@@ -6,8 +6,21 @@
  * Mod is ⌘ on macOS and Ctrl elsewhere. Keys are KeyboardEvent.key values, plus "Space".
  */
 
-/** Fixed at build time: the Tauri CLI sets TAURI_ENV_PLATFORM to the target OS. */
-export const isMac = import.meta.env.TAURI_ENV_PLATFORM === "darwin";
+/**
+ * The OS the app was built for: the Tauri CLI sets TAURI_ENV_PLATFORM. Builds
+ * without it (a plain `vite build`) ask the browser instead.
+ */
+export const platform: string =
+	import.meta.env.TAURI_ENV_PLATFORM ??
+	(typeof navigator === "undefined"
+		? "unknown"
+		: /Mac|iPhone|iPad/.test(navigator.userAgent)
+			? "darwin"
+			: /Windows/.test(navigator.userAgent)
+				? "windows"
+				: "linux");
+
+export const isMac = platform === "darwin";
 
 export type Scope = "anywhere" | "task" | "add" | "edit";
 
