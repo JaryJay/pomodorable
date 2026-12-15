@@ -39,6 +39,7 @@
 			title: "In “Add a task…”",
 			shortcuts: [
 				{ keys: [["↵"]], action: "Add the task" },
+				{ keys: [["⇧", "↵"]], action: "New line (lines after the first become notes)" },
 				{ keys: [["Esc"]], action: "Clear the text" },
 				{ keys: [["↑"]], action: "Go to the last task (when empty)" },
 			],

@@ -25,7 +25,7 @@
     /** Task order when a drag started, to record the reorder for undo. */
     let orderBeforeDrag: number[] = [];
     let listElement: HTMLDivElement;
-    let addInput: HTMLInputElement;
+    let addInput: HTMLTextAreaElement;
 
     async function loadUserSettings() {
         try {
@@ -176,14 +176,16 @@
 
     // --- User actions, each undoable.
 
+    /** Adds the typed task: its first line is the name, any further lines its notes. */
     function addTaskFromInput(event: SubmitEvent) {
         event.preventDefault();
-        const name = newTaskName.trim();
+        const [firstLine, ...rest] = newTaskName.trim().split("\n");
+        const name = firstLine.trim();
         if (!name) return;
         const task: Task = {
             id: Date.now(),
             name,
-            description: "",
+            description: rest.join("\n").replace(/^\s*\n/, "").trimEnd(),
             estimatedPomodoros: null,
             completedPomodoros: 0,
             done: false,
@@ -220,8 +222,12 @@
         if (focus) focusCard(target);
     }
 
-    function onAddInputKeyDown(event: KeyboardEvent) {
-        if (event.key === "ArrowUp" && newTaskName === "" && tasks.length > 0) {
+    function onAddInputKeyDown(event: KeyboardEvent & { currentTarget: HTMLTextAreaElement }) {
+        if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+            // Enter adds the task; Shift+Enter adds a line (later lines become notes).
+            event.preventDefault();
+            event.currentTarget.form?.requestSubmit();
+        } else if (event.key === "ArrowUp" && newTaskName === "" && tasks.length > 0) {
             event.preventDefault();
             focusCard(tasks.length - 1);
         } else if (event.key === "Escape" && newTaskName !== "") {
@@ -393,16 +399,18 @@
         onsubmit={addTaskFromInput}
         class="flex items-center gap-2 p-3 rounded-md border border-dashed border-white/30 focus-within:border-white/60 focus-within:bg-black/10 transition-all"
     >
-        <MaterialSymbolsAddRounded class="text-xl text-white/60 shrink-0" />
-        <input
+        <MaterialSymbolsAddRounded class="text-xl text-white/60 shrink-0 self-start" />
+        <!-- Grows a row per line; Shift+Enter adds lines, which become the task's notes. -->
+        <textarea
             bind:this={addInput}
             bind:value={newTaskName}
             onkeydown={onAddInputKeyDown}
+            rows={newTaskName.split("\n").length}
             placeholder="Add a task…  (⌘N)"
-            aria-label="New task name"
-            aria-keyshortcuts="Meta+N N"
-            class="min-w-0 grow bg-transparent outline-hidden placeholder:text-white/50"
-        />
+            aria-label="New task: first line is the name, further lines are notes"
+            aria-keyshortcuts="Meta+N N Shift+Enter"
+            class="min-w-0 grow resize-none bg-transparent outline-hidden placeholder:text-white/50"
+        ></textarea>
     </form>
 
     {#if recentlyRemoved !== null}
