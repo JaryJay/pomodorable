@@ -13,7 +13,7 @@
     import SettingsDialog from "./SettingsDialog.svelte";
     import StatsDialog from "./StatsDialog.svelte";
     import ShortcutsDialog from "./ShortcutsDialog.svelte";
-    import { matches } from "./shortcuts";
+    import { ariaKeys, hint, matches } from "./shortcuts";
     import { settings } from "./appSettings.svelte";
     import {
         getTimer,
@@ -114,17 +114,17 @@
         <h1 class="text-8xl leading-tight tabular-nums">{formattedTime}</h1>
         <div class="text-gray-100/60 pb-2">#{timer?.pomodoroNumber ?? 1}</div>
 
-        <Button onclick={toggle} class="w-1/2" title="{timer?.running ? 'Pause' : 'Start'} (⌘↵)" aria-keyshortcuts="Meta+Enter"
+        <Button onclick={toggle} class="w-1/2" title="{timer?.running ? 'Pause' : 'Start'} ({hint('toggleTimer')})" aria-keyshortcuts={ariaKeys('toggleTimer')}
             >{timer?.running ? "Pause" : atStartOfPhase ? "Start" : "Resume"}</Button
         >
     </div>
     <div class="col-span-1 flex flex-col justify-between items-end my-1">
-        <TextButton onclick={openSettings} title="Settings (⌘,)" aria-label="Settings" aria-keyshortcuts="Meta+Comma">
+        <TextButton onclick={openSettings} title="Settings ({hint('settings')})" aria-label="Settings" aria-keyshortcuts={ariaKeys('settings')}>
             <MaterialSymbolsSettings
                 class="text-lg opacity-60 hover:opacity-100 transition-all"
             />
         </TextButton>
-        <TextButton onclick={() => (statsOpen = true)} title="Stats (⌘I)" aria-label="Stats" aria-keyshortcuts="Meta+I">
+        <TextButton onclick={() => (statsOpen = true)} title="Stats ({hint('stats')})" aria-label="Stats" aria-keyshortcuts={ariaKeys('stats')}>
             <MaterialSymbolsBarChartRounded
                 class="text-lg opacity-60 hover:opacity-100 transition-all"
             />

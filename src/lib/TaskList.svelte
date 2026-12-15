@@ -8,7 +8,7 @@
     import type { PomodoroCompleted } from "./timer";
     import { settings } from "./appSettings.svelte";
     import { History } from "./history";
-    import { ariaKeys, matches, matchIndex } from "./shortcuts";
+    import { ariaKeys, hint, matches, matchIndex } from "./shortcuts";
 
     const UNDO_TOAST_MS = 5000;
 
@@ -392,7 +392,7 @@
             bind:value={newTaskName}
             onkeydown={onAddInputKeyDown}
             rows={newTaskName.split("\n").length}
-            placeholder="Add a task…  (⌘N)"
+            placeholder="Add a task…  ({hint('newTask')})"
             aria-label="New task: first line is the name, further lines are notes"
             aria-keyshortcuts={ariaKeys("newTask", "newLine")}
             class="min-w-0 grow resize-none bg-transparent outline-hidden placeholder:text-white/50"

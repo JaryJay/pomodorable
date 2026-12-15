@@ -9,7 +9,7 @@ export interface Settings {
 	/** Start the timer as soon as the app opens. */
 	startOnLaunch: boolean;
 	autoStartNext: AutoStart;
-	/** Notification sound: a macOS system sound name, or "none". */
+	/** Notification sound: a system sound name (see list_notification_sounds), or "none". */
 	sound: string;
 	/** Show the time left next to the menu bar icon. */
 	showInMenuBar: boolean;

@@ -457,8 +457,8 @@ fn with_task(text: &str, preposition: &str, task: Option<&CurrentTask>) -> Strin
 
 fn notify(app: &AppHandle, title: &str, body: &str, sound: &str) {
     let mut builder = app.notification().builder().title(title).body(body);
-    // On macOS the app plays the sound itself, so it works even when notifications
-    // are blocked (and in dev builds, whose notifications macOS files under Terminal).
+    // The app plays the sound itself, so it works even when notifications are
+    // blocked (and in dev builds, whose notifications the OS files under the terminal).
     if !play_sound(sound) && is_sound(sound) {
         builder = builder.sound(sound);
     }
@@ -469,32 +469,116 @@ fn is_sound(sound: &str) -> bool {
     !sound.is_empty() && !sound.eq_ignore_ascii_case("none")
 }
 
-/// Plays a macOS system sound by name, without waiting for it. Returns whether it played.
-fn play_sound(sound: &str) -> bool {
+/// Where this platform keeps its system sounds, and their file extension.
+fn sound_dir() -> Option<(PathBuf, &'static str)> {
     #[cfg(target_os = "macos")]
+    return Some((PathBuf::from("/System/Library/Sounds"), "aiff"));
+    #[cfg(target_os = "windows")]
     {
-        // Only plain names: the sound comes from the webview.
-        if !is_sound(sound) || !sound.chars().all(|c| c.is_ascii_alphanumeric() || c == ' ') {
-            return false;
-        }
-        let path = PathBuf::from(format!("/System/Library/Sounds/{sound}.aiff"));
-        if !path.is_file() {
-            return false;
-        }
-        match std::process::Command::new("/usr/bin/afplay").arg(path).spawn() {
-            Ok(mut child) => {
-                // Reap the process when it finishes so it doesn't linger as a zombie.
-                std::thread::spawn(move || child.wait());
-                true
-            }
-            Err(_) => false,
-        }
+        let root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
+        return Some((PathBuf::from(root).join("Media"), "wav"));
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
+    return Some((PathBuf::from("/usr/share/sounds/freedesktop/stereo"), "oga"));
+    #[allow(unreachable_code)]
+    None
+}
+
+/// The system sound a fresh install uses on this platform.
+const DEFAULT_SOUND: &str = if cfg!(target_os = "windows") {
+    "Windows Notify System Generic"
+} else if cfg!(target_os = "linux") {
+    "complete"
+} else {
+    "Glass"
+};
+
+/// The system sounds available on this platform, by name.
+fn system_sounds() -> Vec<String> {
+    let Some((dir, ext)) = sound_dir() else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case(ext)))
+        .filter_map(|p| p.file_stem()?.to_str().map(str::to_string))
+        .collect();
+    names.sort_by_key(|n| n.to_lowercase());
+    names
+}
+
+/// Path of a system sound by name, if it exists. Only plain names: the sound comes from the webview.
+fn sound_path(sound: &str) -> Option<PathBuf> {
+    if !is_sound(sound)
+        || !sound.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | '-' | '_'))
     {
-        let _ = sound;
-        false
+        return None;
     }
+    let (dir, ext) = sound_dir()?;
+    let path = dir.join(format!("{sound}.{ext}"));
+    path.is_file().then_some(path)
+}
+
+/// Plays a system sound by name, without waiting for it. Returns whether it played.
+fn play_sound(sound: &str) -> bool {
+    let Some(path) = sound_path(sound) else {
+        return false;
+    };
+    #[cfg(target_os = "macos")]
+    let child = std::process::Command::new("/usr/bin/afplay").arg(&path).spawn();
+    #[cfg(target_os = "windows")]
+    let child = {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        // The path goes in an environment variable, never spliced into the script
+        // (-Command joins any extra arguments into the script text).
+        std::process::Command::new("powershell")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "(New-Object System.Media.SoundPlayer $env:POMODORABLE_SOUND).PlaySync()",
+            ])
+            .env("POMODORABLE_SOUND", &path)
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+    };
+    #[cfg(target_os = "linux")]
+    let child = std::process::Command::new("paplay").arg(&path).spawn();
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+    let child: std::io::Result<std::process::Child> = {
+        let _ = path;
+        Err(std::io::ErrorKind::Unsupported.into())
+    };
+    match child {
+        Ok(mut child) => {
+            // Reap the process when it finishes so it doesn't linger as a zombie.
+            std::thread::spawn(move || child.wait());
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+#[derive(Serialize)]
+pub struct SoundList {
+    sounds: Vec<String>,
+    default: String,
+}
+
+/// The notification sounds this platform offers, and which one to use by default.
+#[tauri::command]
+pub fn list_notification_sounds() -> SoundList {
+    let sounds = system_sounds();
+    let default = if sounds.iter().any(|s| s == DEFAULT_SOUND) {
+        DEFAULT_SOUND.to_string()
+    } else {
+        sounds.first().cloned().unwrap_or_else(|| "none".to_string())
+    };
+    SoundList { sounds, default }
 }
 
 /// Ticks the timer from a background task, independent of the webview.

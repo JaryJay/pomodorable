@@ -9,7 +9,7 @@ use std::{
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Manager, RunEvent, WindowEvent,
+    AppHandle, Manager, WindowEvent,
 };
 
 mod calendar_watch;
@@ -44,6 +44,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             timer::timer_set_phase,
             timer::timer_skip,
             timer::preview_notification_sound,
+            timer::list_notification_sounds,
             timer::timer_configure,
             timer::timer_set_current_task,
             open_calendar_event,
@@ -69,7 +70,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .run(|app, event| {
             // macOS: clicking the Dock icon brings the hidden window back.
             #[cfg(target_os = "macos")]
-            if let RunEvent::Reopen { .. } = event {
+            if let tauri::RunEvent::Reopen { .. } = event {
                 show_main_window(app);
             }
             #[cfg(not(target_os = "macos"))]

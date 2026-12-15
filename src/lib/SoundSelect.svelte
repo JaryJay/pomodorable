@@ -7,12 +7,16 @@
 
 	let { value = $bindable("Glass") }: { value?: string } = $props();
 
-	/** macOS system sounds (/System/Library/Sounds). */
-	const systemSounds = [
-		"Basso", "Blow", "Bottle", "Frog", "Funk", "Glass", "Hero",
-		"Morse", "Ping", "Pop", "Purr", "Sosumi", "Submarine", "Tink",
-	];
-	const items = [{ value: "none", label: "None" }, ...systemSounds.map((s) => ({ value: s, label: s }))];
+	/** The system sounds this platform offers, from the backend. */
+	let systemSounds = $state<string[]>([]);
+	invoke<{ sounds: string[]; default: string }>("list_notification_sounds")
+		.then((list) => {
+			systemSounds = list.sounds;
+			// A sound saved on another platform (or the old macOS default) may not exist here.
+			if (value !== "none" && !list.sounds.includes(value)) value = list.default;
+		})
+		.catch(console.error);
+	const items = $derived([{ value: "none", label: "None" }, ...systemSounds.map((s) => ({ value: s, label: s }))]);
 	const label = $derived(items.find((i) => i.value === value)?.label ?? value);
 
 	const preview = () =>
@@ -23,9 +27,9 @@
 	<Select.Root type="single" bind:value={() => value, (v) => v && (value = v)} {items}>
 		<Select.Trigger
 			aria-label="Notification sound"
-			class="flex h-8 w-36 items-center justify-between rounded-xs bg-black/20 px-3 text-sm outline-hidden focus-visible:ring-2 focus-visible:ring-white/50"
+			class="flex h-8 w-48 items-center justify-between rounded-xs bg-black/20 px-3 text-sm outline-hidden focus-visible:ring-2 focus-visible:ring-white/50"
 		>
-			{label}
+			<span class="truncate">{label}</span>
 			<MaterialSymbolsExpandMoreRounded class="text-base text-white/60" />
 		</Select.Trigger>
 		<Select.Portal>

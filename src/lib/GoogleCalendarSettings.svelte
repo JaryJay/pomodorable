@@ -3,6 +3,7 @@
 	import { onMount } from "svelte";
 	import MaterialSymbolsCalendarMonth from "~icons/material-symbols/calendar-month";
 	import Button from "./Button.svelte";
+	import { trayName } from "./platform";
 
 	interface GoogleStatus {
 		configured: boolean;
@@ -76,7 +77,7 @@
 			<code class="block mt-1 p-2 rounded-sm bg-black/20 text-xs break-all select-text">{status.clientFilePath}</code>
 		</p>
 	{:else if status?.connected}
-		<p class="text-sm text-white/70">Connected. Calendar reminders keep working while the window is hidden in the menu bar.</p>
+		<p class="text-sm text-white/70">Connected. Calendar reminders keep working while the window is hidden in the {trayName}.</p>
 	{/if}
 
 	{#if message}

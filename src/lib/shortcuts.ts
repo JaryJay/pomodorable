@@ -6,7 +6,8 @@
  * Mod is ⌘ on macOS and Ctrl elsewhere. Keys are KeyboardEvent.key values, plus "Space".
  */
 
-export const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.userAgent);
+/** Fixed at build time: the Tauri CLI sets TAURI_ENV_PLATFORM to the target OS. */
+export const isMac = import.meta.env.TAURI_ENV_PLATFORM === "darwin";
 
 export type Scope = "anywhere" | "task" | "add" | "edit";
 
@@ -148,3 +149,6 @@ export function ariaKeys(...ids: ShortcutId[]): string {
 		)
 		.join(" ");
 }
+
+/** A shortcut's first combo as a short hint, e.g. "⌘↵" on a Mac and "Ctrl+↵" elsewhere. */
+export const hint = (id: ShortcutId) => displayKeys(shortcuts[id].keys[0]).join(isMac ? "" : "+");
