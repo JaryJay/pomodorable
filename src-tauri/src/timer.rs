@@ -635,7 +635,7 @@ fn notify(app: &AppHandle, title: &str, body: &str, sound: &str, volume: f64) {
     // The app plays the sound itself, so it works even when notifications are
     // blocked (and in dev builds, whose notifications the OS files under the terminal).
     // Only system sounds can fall back to the notification's own sound.
-    if !play_sound(sound, volume) && is_sound(sound) && sound != APP_SOUND {
+    if !play_sound(sound, volume) && is_sound(sound) && built_in(sound).is_none() {
         builder = builder.sound(sound);
     }
     let _ = builder.show();
@@ -660,29 +660,45 @@ fn sound_dir() -> Option<(PathBuf, &'static str)> {
     None
 }
 
-/// The app's own sound (src-tauri/sounds/marimba.wav, synthesized, not a sample):
-/// the default everywhere, so every platform sounds the same out of the box.
-pub const APP_SOUND: &str = "Pomodorable Marimba";
-const SOUND_WAV: &[u8] = include_bytes!("../sounds/marimba.wav");
+/// The app's own sounds (src-tauri/sounds/, synthesized, not samples): the same
+/// on every platform. Marimba is the free default; the rest are unlocked in the
+/// shop (see src/lib/rewards.svelte.ts).
+const BUILT_IN_SOUNDS: [(&str, &str, &[u8]); 5] = [
+    ("Pomodorable Marimba", "marimba.wav", include_bytes!("../sounds/marimba.wav")),
+    ("Pomodorable Kalimba", "kalimba.wav", include_bytes!("../sounds/kalimba.wav")),
+    ("Pomodorable Woodblock", "woodblock.wav", include_bytes!("../sounds/woodblock.wav")),
+    ("Pomodorable Chime", "chime.wav", include_bytes!("../sounds/chime.wav")),
+    ("Pomodorable Bowl", "bowl.wav", include_bytes!("../sounds/bowl.wav")),
+];
+pub const APP_SOUND: &str = BUILT_IN_SOUNDS[0].0;
 const DEFAULT_SOUND: &str = APP_SOUND;
 
-/// Where the app's sound was written to disk, for the system player to play.
-static SOUND_PATH: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+/// The folder the app's sounds were written to, for the system player to play.
+static SOUND_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 
-/// Writes the app's sound to its cache folder (once per launch), since
-/// the system players need a file.
+fn built_in(sound: &str) -> Option<&'static (&'static str, &'static str, &'static [u8])> {
+    BUILT_IN_SOUNDS.iter().find(|(name, ..)| *name == sound)
+}
+
+/// Writes the app's sounds to its cache folder (once per launch, skipping files
+/// that are already current), since the system players need files.
 pub fn install_sounds(app: &AppHandle) {
     let dir = app.path().app_cache_dir().unwrap_or_else(|_| std::env::temp_dir());
-    let path = dir.join("marimba.wav");
-    let current = fs::read(&path).is_ok_and(|bytes| bytes == SOUND_WAV);
-    if current || (fs::create_dir_all(&dir).is_ok() && fs::write(&path, SOUND_WAV).is_ok()) {
-        let _ = SOUND_PATH.set(path);
+    if fs::create_dir_all(&dir).is_err() {
+        return;
     }
+    for (_, file, wav) in BUILT_IN_SOUNDS {
+        let path = dir.join(file);
+        if !fs::read(&path).is_ok_and(|bytes| bytes == wav) {
+            let _ = fs::write(&path, wav);
+        }
+    }
+    let _ = SOUND_DIR.set(dir);
 }
 
 /// Every notification sound on this platform: the app's own, then system sounds.
 fn available_sounds() -> Vec<String> {
-    std::iter::once(APP_SOUND.to_string()).chain(system_sounds()).collect()
+    BUILT_IN_SOUNDS.iter().map(|(name, ..)| name.to_string()).chain(system_sounds()).collect()
 }
 
 /// The system sounds available on this platform, by name.
@@ -704,8 +720,9 @@ fn system_sounds() -> Vec<String> {
 
 /// Path of a system sound by name, if it exists. Only plain names: the sound comes from the webview.
 fn sound_path(sound: &str) -> Option<PathBuf> {
-    if sound == APP_SOUND {
-        return SOUND_PATH.get().cloned();
+    if let Some((_, file, _)) = built_in(sound) {
+        let path = SOUND_DIR.get()?.join(file);
+        return path.is_file().then_some(path);
     }
     if !is_sound(sound)
         || !sound.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | '-' | '_'))
@@ -883,9 +900,15 @@ mod tests {
         assert_eq!(list_notification_sounds().sounds.first().map(String::as_str), Some(APP_SOUND));
         assert_eq!(list_notification_sounds().default, APP_SOUND);
         // A 16-bit mono 44.1 kHz WAV: the data after the 44-byte header sets its length.
-        assert_eq!(&SOUND_WAV[..4], b"RIFF");
-        assert_eq!(&SOUND_WAV[8..12], b"WAVE");
-        let seconds = (SOUND_WAV.len() - 44) as f64 / (2.0 * 44_100.0);
+        for (name, _, wav) in BUILT_IN_SOUNDS {
+            // A 16-bit mono 44.1 kHz WAV: the data after the 44-byte header sets its length.
+            assert_eq!(&wav[..4], b"RIFF", "{name}");
+            assert_eq!(&wav[8..12], b"WAVE", "{name}");
+            let seconds = (wav.len() - 44) as f64 / (2.0 * 44_100.0);
+            assert!(seconds >= 1.5, "{name} is {seconds:.2} s");
+        }
+        let wav = BUILT_IN_SOUNDS[0].2;
+        let seconds = (wav.len() - 44) as f64 / (2.0 * 44_100.0);
         assert!(seconds >= 1.5, "the sound is {seconds:.2} s");
     }
 
