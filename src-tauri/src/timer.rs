@@ -451,6 +451,12 @@ pub fn timer_get(timer: tauri::State<'_, Timer>) -> TimerSnapshot {
     timer.snapshot()
 }
 
+/// The saved timer settings, to restore the frontend's settings if its storage is empty.
+#[tauri::command]
+pub fn timer_get_config(timer: tauri::State<'_, Timer>) -> TimerConfig {
+    timer.state.lock().unwrap().config.clone()
+}
+
 #[tauri::command]
 pub fn timer_toggle(app: AppHandle, timer: tauri::State<'_, Timer>) {
     timer.update(&app, |t| t.toggle());

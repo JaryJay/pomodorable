@@ -1,11 +1,11 @@
 [package]
-name = "app"
+name = "pomodorable"
 version = "0.1.0"
-description = "A Tauri App"
-authors = ["you"]
-license = ""
-repository = ""
-default-run = "app"
+description = "A pomodoro timer with tasks, stats and Google Calendar sync"
+authors = ["Jay"]
+license = "MIT"
+repository = "https://github.com/JaryJay/pomodorable"
+default-run = "pomodorable"
 edition = "2021"
 rust-version = "1.77.2"
 

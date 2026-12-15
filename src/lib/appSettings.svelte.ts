@@ -49,13 +49,28 @@ function load(): Settings {
 /** App settings, persisted to localStorage whenever they change. */
 export const settings: Settings = $state(load());
 
+/**
+ * False until settings are known. If localStorage is empty (first run, or the
+ * webview's storage was reset), the timer settings saved on the Rust side are
+ * restored first, so defaults never overwrite them.
+ */
+let ready = $state(localStorage.getItem(STORAGE_KEY) !== null);
+if (!ready) {
+	invoke<Partial<Settings>>("timer_get_config")
+		.then((saved) => Object.assign(settings, saved))
+		.catch(console.error)
+		.finally(() => (ready = true));
+}
+
 $effect.root(() => {
 	$effect(() => {
+		if (!ready) return;
 		localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
 	});
 
 	// The timer runs on the Rust side; keep its settings in sync.
 	$effect(() => {
+		if (!ready) return;
 		invoke("timer_configure", {
 			config: {
 				pomodoroMinutes: settings.pomodoroMinutes,

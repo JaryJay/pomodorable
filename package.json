@@ -1,7 +1,9 @@
 {
   "name": "pomodorable",
   "private": true,
-  "version": "0.0.0",
+  "version": "0.1.0",
+  "description": "A pomodoro timer with tasks, stats and Google Calendar sync",
+  "license": "MIT",
   "type": "module",
   "scripts": {
     "dev": "vite",

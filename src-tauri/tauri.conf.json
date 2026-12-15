@@ -8,8 +8,8 @@
   },
   "bundle": {
     "active": true,
-    "category": "DeveloperTool",
-    "copyright": "",
+    "category": "Productivity",
+    "copyright": "Copyright \u00a9 2024 Jay",
     "targets": "all",
     "externalBin": [],
     "icon": [
@@ -24,7 +24,7 @@
       "digestAlgorithm": "sha256",
       "timestampUrl": ""
     },
-    "longDescription": "",
+    "longDescription": "Pomodorable is a desktop pomodoro timer that lives in your menu bar. Plan tasks with optional pomodoro estimates, turn upcoming Google Calendar events into tasks, see your focus history, and control everything from the keyboard.",
     "macOS": {
       "entitlements": null,
       "exceptionDomain": "",
@@ -33,15 +33,15 @@
       "signingIdentity": null
     },
     "resources": [],
-    "shortDescription": "",
+    "shortDescription": "A pomodoro timer with tasks, stats and Google Calendar sync",
     "linux": {
       "deb": {
         "depends": []
       }
     }
   },
-  "productName": "pomodoro-timer",
-  "mainBinaryName": "pomodoro-timer",
+  "productName": "Pomodorable",
+  "mainBinaryName": "pomodorable",
   "version": "0.1.0",
   "identifier": "pomodorable",
   "app": {

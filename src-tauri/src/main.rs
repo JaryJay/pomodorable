@@ -34,6 +34,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             take_calendar_changes,
             history::get_history,
             timer::timer_get,
+            timer::timer_get_config,
             timer::timer_toggle,
             timer::timer_set_phase,
             timer::timer_skip,
