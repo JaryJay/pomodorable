@@ -44,6 +44,8 @@ pub struct TimerConfig {
     pub auto_start_next: AutoStart,
     /// Notification sound: a system sound name (e.g. "Glass"), or "none".
     pub sound: String,
+    /// Show the time left next to the menu bar icon.
+    pub show_in_menu_bar: bool,
 }
 
 impl Default for TimerConfig {
@@ -56,6 +58,7 @@ impl Default for TimerConfig {
             start_on_launch: false,
             auto_start_next: AutoStart::Breaks,
             sound: "Glass".into(),
+            show_in_menu_bar: true,
         }
     }
 }
@@ -153,6 +156,28 @@ impl TimerState {
         }
     }
 
+    /// The menu bar text: "18:42" running, "☕ 04:12" on a break, "⏸ 18:42" paused
+    /// mid-phase, and nothing when idle at the start of a phase.
+    fn menu_bar_title(&self, now: DateTime<Utc>) -> Option<String> {
+        if !self.config.show_in_menu_bar {
+            return None;
+        }
+        let remaining = self.remaining_ms(now);
+        if !self.running() && remaining == self.config.duration_ms(self.phase) {
+            return None;
+        }
+        let seconds = (remaining + 999) / 1000; // round up, like the main display
+        let time = format!("{:02}:{:02}", seconds / 60, seconds % 60);
+        let mut title = String::new();
+        if !self.running() {
+            title.push_str("⏸ ");
+        } else if self.phase != Phase::Pomodoro {
+            title.push_str("☕ ");
+        }
+        title.push_str(&time);
+        Some(title)
+    }
+
     /// Applies new settings, keeping the time already spent in the current phase.
     fn configure(&mut self, config: TimerConfig, now: DateTime<Utc>) {
         let elapsed = self.config.duration_ms(self.phase) - self.remaining_ms(now);
@@ -191,6 +216,8 @@ pub struct PomodoroCompleted {
 
 pub struct Timer {
     state: Mutex<TimerState>,
+    /// What the menu bar shows now, to only update it when it changes.
+    menu_bar_title: Mutex<Option<Option<String>>>,
 }
 
 fn state_path(app: &AppHandle) -> Option<PathBuf> {
@@ -211,6 +238,22 @@ impl Timer {
         }
         Self {
             state: Mutex::new(state),
+            menu_bar_title: Mutex::new(None),
+        }
+    }
+
+    /// Shows the time left next to the tray icon, when it changed.
+    fn refresh_menu_bar(&self, app: &AppHandle) {
+        let title = self.state.lock().unwrap().menu_bar_title(Utc::now());
+        let mut shown = self.menu_bar_title.lock().unwrap();
+        if shown.as_ref() == Some(&title) {
+            return;
+        }
+        if let Some(tray) = app.tray_by_id("main") {
+            let _ = tray.set_title(title.as_deref());
+            let tooltip = title.as_deref().map_or("Pomodorable".to_string(), |t| format!("Pomodorable · {t}"));
+            let _ = tray.set_tooltip(Some(tooltip));
+            *shown = Some(title);
         }
     }
 
@@ -249,6 +292,7 @@ impl Timer {
             Self::snapshot_of(&state, now)
         };
         let _ = app.emit("timer-state", snapshot);
+        self.refresh_menu_bar(app);
     }
 
     /// Moves to the next phase if the current one's time is up.
@@ -260,6 +304,7 @@ impl Timer {
         if finished {
             complete_phase(app, true);
         }
+        self.refresh_menu_bar(app);
     }
 }
 
@@ -476,6 +521,21 @@ mod tests {
         // An interval of 0 is treated as 1 (every break is long) instead of panicking.
         t.config.long_break_interval = 0;
         assert_eq!(t.next_phase(), Phase::LongBreak);
+    }
+
+    #[test]
+    fn menu_bar_shows_time_left_only_once_started() {
+        let mut t = timer();
+        assert_eq!(t.menu_bar_title(at(0)), None);
+        t.start(at(0));
+        assert_eq!(t.menu_bar_title(at(1)).as_deref(), Some("24:59"));
+        t.pause(at(90));
+        assert_eq!(t.menu_bar_title(at(90)).as_deref(), Some("⏸ 23:30"));
+        t.config.show_in_menu_bar = false;
+        assert_eq!(t.menu_bar_title(at(90)), None);
+        t.config.show_in_menu_bar = true;
+        t.enter_phase(Phase::ShortBreak, true, at(100));
+        assert_eq!(t.menu_bar_title(at(100)).as_deref(), Some("☕ 05:00"));
     }
 
     #[test]

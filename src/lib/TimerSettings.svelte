@@ -1,8 +1,9 @@
 <script lang="ts">
-	import { Label, Switch, ToggleGroup } from "bits-ui";
+	import { Label, ToggleGroup } from "bits-ui";
 	import MaterialSymbolsTimer from "~icons/material-symbols/timer";
 	import DurationInput from "./DurationInput.svelte";
 	import SoundSelect from "./SoundSelect.svelte";
+	import Toggle from "./Toggle.svelte";
 	import { settings, type AutoStart } from "./appSettings.svelte";
 
 	const autoStartOptions: { value: AutoStart; label: string }[] = [
@@ -57,15 +58,15 @@
 			<Label.Root for="start-on-launch">Start timer on launch</Label.Root>
 			<p class="text-sm text-white/70">Otherwise it waits for you to press Start.</p>
 		</div>
-		<Switch.Root
-			id="start-on-launch"
-			bind:checked={settings.startOnLaunch}
-			class="inline-flex h-6 w-11 shrink-0 items-center rounded-full border border-white/20 px-0.5 transition-colors data-[state=checked]:bg-indigo-500 data-[state=unchecked]:bg-black/25 focus-visible:outline-2 focus-visible:outline-white/60"
-		>
-			<Switch.Thumb
-				class="pointer-events-none block size-5 rounded-full bg-white shadow-sm transition-transform data-[state=checked]:translate-x-5 data-[state=unchecked]:translate-x-0"
-			/>
-		</Switch.Root>
+		<Toggle id="start-on-launch" bind:checked={settings.startOnLaunch} />
+	</div>
+
+	<div class="flex items-center justify-between space-x-4">
+		<div>
+			<Label.Root for="show-in-menu-bar">Show countdown in menu bar</Label.Root>
+			<p class="text-sm text-white/70">Time left appears next to the menu bar icon.</p>
+		</div>
+		<Toggle id="show-in-menu-bar" bind:checked={settings.showInMenuBar} />
 	</div>
 
 	<div class="space-y-2">

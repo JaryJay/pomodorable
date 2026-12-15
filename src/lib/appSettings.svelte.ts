@@ -11,6 +11,8 @@ export interface Settings {
 	autoStartNext: AutoStart;
 	/** Notification sound: a macOS system sound name, or "none". */
 	sound: string;
+	/** Show the time left next to the menu bar icon. */
+	showInMenuBar: boolean;
 	/** Phase lengths, in minutes. */
 	pomodoroMinutes: number;
 	shortBreakMinutes: number;
@@ -26,6 +28,7 @@ const defaults: Settings = {
 	startOnLaunch: false,
 	autoStartNext: "breaks",
 	sound: "Glass",
+	showInMenuBar: true,
 	pomodoroMinutes: 25,
 	shortBreakMinutes: 6.5,
 	longBreakMinutes: 12,
@@ -59,6 +62,7 @@ $effect.root(() => {
 				startOnLaunch: settings.startOnLaunch,
 				autoStartNext: settings.autoStartNext,
 				sound: settings.sound,
+				showInMenuBar: settings.showInMenuBar,
 			},
 		}).catch(console.error);
 	});
