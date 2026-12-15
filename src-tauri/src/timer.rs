@@ -176,6 +176,25 @@ impl TimerState {
         if !self.config.show_in_menu_bar {
             return None;
         }
+        self.countdown(now)
+    }
+
+    /// The window title: "18:42 · Write report — Pomodorable" while focusing,
+    /// "☕ 04:12 — Pomodorable" on a break, and the task alone when idle.
+    fn window_title(&self, now: DateTime<Utc>) -> String {
+        let task = (self.phase == Phase::Pomodoro)
+            .then(|| self.current_task.as_ref().map(|t| t.name.as_str()))
+            .flatten();
+        let parts: Vec<String> = self.countdown(now).into_iter().chain(task.map(str::to_string)).collect();
+        if parts.is_empty() {
+            "Pomodorable".to_string()
+        } else {
+            format!("{} — Pomodorable", parts.join(" · "))
+        }
+    }
+
+    /// The time left with ⏸ or ☕ in front, or nothing when idle at the start of a phase.
+    fn countdown(&self, now: DateTime<Utc>) -> Option<String> {
         let remaining = self.remaining_ms(now);
         if !self.running() && remaining == self.config.duration_ms(self.phase) {
             return None;
@@ -256,6 +275,8 @@ pub struct Timer {
     state: Mutex<TimerState>,
     /// What the menu bar shows now, to only update it when it changes.
     menu_bar_title: Mutex<Option<Option<String>>>,
+    /// What the window title shows now, likewise.
+    window_title: Mutex<Option<String>>,
 }
 
 fn state_path(app: &AppHandle) -> Option<PathBuf> {
@@ -277,11 +298,30 @@ impl Timer {
         Self {
             state: Mutex::new(state),
             menu_bar_title: Mutex::new(None),
+            window_title: Mutex::new(None),
+        }
+    }
+
+    /// Shows the time left and task in the window's title bar, when it changed.
+    fn refresh_window_title(&self, app: &AppHandle) {
+        let title = self.state.lock().unwrap().window_title(Utc::now());
+        let mut shown = self.window_title.lock().unwrap();
+        if shown.as_ref() == Some(&title) {
+            return;
+        }
+        if let Some(window) = app.get_webview_window("main") {
+            let _ = window.set_title(&title);
+            *shown = Some(title);
         }
     }
 
     /// Shows the time left next to the tray icon, when it changed.
+    /// Not on Windows, which can't show text beside a tray icon.
     fn refresh_menu_bar(&self, app: &AppHandle) {
+        self.refresh_window_title(app);
+        if cfg!(target_os = "windows") {
+            return;
+        }
         let title = self.state.lock().unwrap().menu_bar_title(Utc::now());
         let mut shown = self.menu_bar_title.lock().unwrap();
         if shown.as_ref() == Some(&title) {
@@ -672,6 +712,22 @@ mod tests {
         t.start(at(600));
         assert_eq!(t.remaining_ms(at(660)), 23 * 60_000);
         assert_eq!(t.remaining_ms(at(10_000)), 0);
+    }
+
+    #[test]
+    fn window_title_shows_time_left_and_task() {
+        let mut t = timer();
+        assert_eq!(t.window_title(at(0)), "Pomodorable");
+        t.current_task = Some(CurrentTask { id: 1, name: "Write report".into() });
+        assert_eq!(t.window_title(at(0)), "Write report — Pomodorable");
+        t.start(at(0));
+        assert_eq!(t.window_title(at(78)), "23:42 · Write report — Pomodorable");
+        t.pause(at(78));
+        assert_eq!(t.window_title(at(90)), "⏸ 23:42 · Write report — Pomodorable");
+        // Breaks don't name the task, and still show the time with the tray countdown off.
+        t.config.show_in_menu_bar = false;
+        t.enter_phase(Phase::ShortBreak, true, at(100));
+        assert_eq!(t.window_title(at(160)), "☕ 04:00 — Pomodorable");
     }
 
     #[test]

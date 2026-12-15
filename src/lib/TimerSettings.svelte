@@ -5,7 +5,7 @@
 	import SoundSelect from "./SoundSelect.svelte";
 	import Toggle from "./Toggle.svelte";
 	import { settings, type AutoStart } from "./appSettings.svelte";
-	import { isMac, trayName } from "./platform";
+	import { isWindows, trayName } from "./platform";
 
 	const autoStartOptions: { value: AutoStart; label: string }[] = [
 		{ value: "always", label: "Always" },
@@ -62,15 +62,16 @@
 		<Toggle id="start-on-launch" bind:checked={settings.startOnLaunch} />
 	</div>
 
-	<div class="flex items-center justify-between space-x-4">
-		<div>
-			<Label.Root for="show-in-menu-bar">Show countdown in {trayName}</Label.Root>
-			<p class="text-sm text-white/70">
-				{isMac ? "Time left appears next to the menu bar icon." : "Time left appears when you hover over the tray icon."}
-			</p>
+	<!-- Windows can't show text beside a tray icon, so there's no countdown there. -->
+	{#if !isWindows}
+		<div class="flex items-center justify-between space-x-4">
+			<div>
+				<Label.Root for="show-in-menu-bar">Show countdown in {trayName}</Label.Root>
+				<p class="text-sm text-white/70">Time left appears next to the {trayName} icon.</p>
+			</div>
+			<Toggle id="show-in-menu-bar" bind:checked={settings.showInMenuBar} />
 		</div>
-		<Toggle id="show-in-menu-bar" bind:checked={settings.showInMenuBar} />
-	</div>
+	{/if}
 
 	<div class="space-y-2">
 		<div>
