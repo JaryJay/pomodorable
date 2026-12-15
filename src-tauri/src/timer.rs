@@ -291,28 +291,27 @@ impl TimerState {
         }
         let ends_at_ms = Some(self.ends_at?.timestamp_millis()); // nothing while paused
         let overtime = self.overtime_notified && self.phase == Phase::Pomodoro;
-        Some(match self.phase {
-            Phase::Pomodoro => crate::discord::Presence {
-                details: with_task("Focusing", "on", self.current_task.as_ref()),
-                state: if overtime {
-                    format!("Pomodoro #{} · overtime", self.pomodoro_number)
-                } else {
-                    format!("Pomodoro #{}", self.pomodoro_number)
-                },
-                // In overtime, count up from when the pomodoro's time ran out.
-                since_ms: overtime.then_some(ends_at_ms).flatten(),
-                ends_at_ms,
-            },
-            Phase::ShortBreak | Phase::LongBreak => crate::discord::Presence {
-                details: with_task(
-                    if self.phase == Phase::LongBreak { "On a long break" } else { "On a short break" },
-                    "from",
-                    self.break_from.as_ref(),
-                ),
-                state: format!("After pomodoro #{}", self.pomodoro_number),
-                ends_at_ms,
-                since_ms: None,
-            },
+        let n = self.pomodoro_number;
+        // The top line is the task's name alone, so long names fit; what you're
+        // doing with it goes on the line below. Without a task, the top line says it.
+        let (activity, task, number) = match self.phase {
+            Phase::Pomodoro => ("Focusing", self.current_task.as_ref(), format!("Pomodoro #{n}")),
+            Phase::ShortBreak => ("Short break", self.break_from.as_ref(), format!("after pomodoro #{n}")),
+            Phase::LongBreak => ("Long break", self.break_from.as_ref(), format!("after pomodoro #{n}")),
+        };
+        let (details, mut state) = match task {
+            Some(task) => (discord_line(&task.name), format!("{activity} · {number}")),
+            None => (activity.to_string(), capitalize(&number)),
+        };
+        if overtime {
+            state.push_str(" · overtime");
+        }
+        Some(crate::discord::Presence {
+            details,
+            state,
+            // In overtime, count up from when the pomodoro's time ran out.
+            since_ms: overtime.then_some(ends_at_ms).flatten(),
+            ends_at_ms,
         })
     }
 
@@ -617,18 +616,18 @@ pub fn complete_phase(app: &AppHandle, ending: Ending) {
 /// Discord's limit for a line of a status, in characters.
 const DISCORD_LINE_MAX: usize = 128;
 
-/// "Focusing" + "on" + task → "Focusing on “task”", shortening long names to fit Discord.
-fn with_task(text: &str, preposition: &str, task: Option<&CurrentTask>) -> String {
-    let Some(task) = task else {
-        return text.to_string();
-    };
-    let room = DISCORD_LINE_MAX - text.chars().count() - preposition.chars().count() - 4; // spaces, quotes
-    let name: String = if task.name.chars().count() > room {
-        task.name.chars().take(room - 1).collect::<String>() + "…"
+/// Shortens text to fit a line of a Discord status.
+fn discord_line(text: &str) -> String {
+    if text.chars().count() > DISCORD_LINE_MAX {
+        text.chars().take(DISCORD_LINE_MAX - 1).collect::<String>() + "…"
     } else {
-        task.name.clone()
-    };
-    format!("{text} {preposition} “{name}”")
+        text.to_string()
+    }
+}
+
+fn capitalize(text: &str) -> String {
+    let mut chars = text.chars();
+    chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default()
 }
 
 fn notify(app: &AppHandle, title: &str, body: &str, sound: &str, volume: f64) {
@@ -968,11 +967,14 @@ mod tests {
         t.config.discord_presence = true;
         t.start(at(0));
         let p = t.discord_presence().unwrap();
-        assert_eq!((p.since_ms, p.state.as_str()), (None, "Pomodoro #1"));
+        assert_eq!((p.since_ms, p.details.as_str(), p.state.as_str()), (None, "Focusing", "Pomodoro #1"));
         t.overtime_notified = true;
         let p = t.discord_presence().unwrap();
         assert_eq!(p.since_ms, Some(at(25 * 60).timestamp_millis()));
         assert_eq!(p.state, "Pomodoro #1 · overtime");
+        t.current_task = Some(CurrentTask { id: 1, name: "Write report".into() });
+        let p = t.discord_presence().unwrap();
+        assert_eq!((p.details.as_str(), p.state.as_str()), ("Write report", "Focusing · Pomodoro #1 · overtime"));
     }
 
     #[test]
@@ -1072,7 +1074,7 @@ mod tests {
         t.config.discord_presence = true;
         t.current_task = Some(CurrentTask { id: 1, name: "Write report".into() });
         let p = t.discord_presence().unwrap();
-        assert_eq!(p.details, "Focusing on “Write report”");
+        assert_eq!((p.details.as_str(), p.state.as_str()), ("Write report", "Focusing · Pomodoro #1"));
         assert_eq!(p.ends_at_ms, Some(at(25 * 60).timestamp_millis()));
 
         t.pause(at(60));
@@ -1088,26 +1090,29 @@ mod tests {
         t.enter_phase(Phase::ShortBreak, true, at(0));
         // Completing the task during the break moves the next one to the top.
         t.current_task = Some(CurrentTask { id: 2, name: "Email".into() });
-        assert_eq!(t.discord_presence().unwrap().details, "On a short break from “Write report”");
+        let lines = |t: &TimerState| {
+            let p = t.discord_presence().unwrap();
+            (p.details, p.state)
+        };
+        assert_eq!(lines(&t), ("Write report".into(), "Short break · after pomodoro #1".into()));
 
         t.enter_phase(Phase::LongBreak, true, at(1));
-        assert_eq!(t.discord_presence().unwrap().details, "On a long break from “Write report”");
+        assert_eq!(lines(&t), ("Write report".into(), "Long break · after pomodoro #1".into()));
 
         t.enter_phase(Phase::Pomodoro, true, at(2));
-        assert_eq!(t.discord_presence().unwrap().details, "Focusing on “Email”");
+        assert_eq!(lines(&t), ("Email".into(), "Focusing · Pomodoro #1".into()));
         t.current_task = None;
         t.enter_phase(Phase::ShortBreak, true, at(3));
-        assert_eq!(t.discord_presence().unwrap().details, "On a short break");
+        assert_eq!(lines(&t), ("Short break".into(), "After pomodoro #1".into()));
     }
 
     #[test]
     fn long_task_names_fit_in_discord() {
         let task = CurrentTask { id: 1, name: "é".repeat(300) };
-        let line = with_task("On a short break", "from", Some(&task));
+        let line = discord_line(&task.name);
         assert_eq!(line.chars().count(), DISCORD_LINE_MAX);
-        assert!(line.ends_with("…”"));
-        let short = CurrentTask { id: 1, name: "x".repeat(10) };
-        assert_eq!(with_task("Focusing", "on", Some(&short)), format!("Focusing on “{}”", "x".repeat(10)));
+        assert!(line.ends_with('…'));
+        assert_eq!(discord_line("Email"), "Email");
     }
 
     #[test]
