@@ -12,6 +12,7 @@
     import TextButton from "./TextButton.svelte";
     import SettingsDialog from "./SettingsDialog.svelte";
     import StatsDialog from "./StatsDialog.svelte";
+    import ShortcutsDialog from "./ShortcutsDialog.svelte";
     import { settings } from "./appSettings.svelte";
     import {
         getTimer,
@@ -30,6 +31,7 @@
     let settingsOpen = $state(false);
     const openSettings = () => (settingsOpen = true);
     let statsOpen = $state(false);
+    let shortcutsOpen = $state(false);
 
     const formattedTime = $derived.by((): string => {
         if (!timer) return "--:--";
@@ -47,6 +49,17 @@
     const toggle = () => toggleTimer().catch(console.error);
 
     function onWindowKeyDown(event: KeyboardEvent) {
+        // ? shows all shortcuts, unless typing or another dialog is open.
+        if (event.key === "?" && !event.metaKey && !event.ctrlKey && !event.altKey) {
+            const target = event.target;
+            const typing = target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement;
+            const inDialog = target instanceof Element && target.closest('[role="dialog"]');
+            if (!typing && !inDialog) {
+                event.preventDefault();
+                shortcutsOpen = true;
+            }
+            return;
+        }
         if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return;
         if (event.key === ",") {
             // Cmd+, (Ctrl+, elsewhere) opens settings, like most apps.
@@ -132,5 +145,12 @@
 
 <svelte:window onkeydown={onWindowKeyDown} />
 
-<SettingsDialog bind:open={settingsOpen} />
+<SettingsDialog
+    bind:open={settingsOpen}
+    onshowshortcuts={() => {
+        settingsOpen = false;
+        shortcutsOpen = true;
+    }}
+/>
+<ShortcutsDialog bind:open={shortcutsOpen} />
 <StatsDialog bind:open={statsOpen} />

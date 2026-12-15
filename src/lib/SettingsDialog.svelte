@@ -5,7 +5,10 @@
 	import DiscordSettings from "./DiscordSettings.svelte";
 	import TimerSettings from "./TimerSettings.svelte";
 
-	let { open = $bindable(false) }: { open?: boolean } = $props();
+	let {
+		open = $bindable(false),
+		onshowshortcuts,
+	}: { open?: boolean; onshowshortcuts?: () => void } = $props();
 </script>
 
 <Dialog.Root bind:open>
@@ -25,6 +28,10 @@
 			<GoogleCalendarSettings />
 			<hr class="border-white/20" />
 			<DiscordSettings />
+			<hr class="border-white/20" />
+			<button onclick={onshowshortcuts} class="text-sm text-white/80 hover:text-white hover:underline underline-offset-2">
+				Keyboard shortcuts <kbd class="ml-1 rounded-xs border border-white/25 bg-black/25 px-1.5 py-0.5 font-sans text-xs">?</kbd>
+			</button>
 		</Dialog.Content>
 	</Dialog.Portal>
 </Dialog.Root>

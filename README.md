@@ -15,7 +15,7 @@ A desktop pomodoro timer that lives in your menu bar.
   the task (Calendar → Pomodorable only).
 - **Stats**: pomodoros and focus time per day, and your top tasks.
 - **Discord status** (optional): show what you're focusing on.
-- **Keyboard-first**: shortcuts for the timer, tasks, settings and stats.
+- **Keyboard-first**: press <kbd>?</kbd> in the app to see every shortcut.
 
 Built with [Tauri 2](https://v2.tauri.app), [Svelte 5](https://svelte.dev),
 [Tailwind CSS 4](https://tailwindcss.com) and [bits-ui](https://bits-ui.com).
