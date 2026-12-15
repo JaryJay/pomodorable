@@ -4,7 +4,9 @@
 	import MaterialSymbolsDragIndicator from "~icons/material-symbols/drag-indicator";
 	import MaterialSymbolsCheckCircleRounded from "~icons/material-symbols/check-circle-rounded";
 	import MaterialSymbolsMoreVert from "~icons/material-symbols/more-vert";
+	import MaterialSymbolsEventOutline from "~icons/material-symbols/event-outline";
 	import TextButton from "./TextButton.svelte";
+	import EstimateInput from "./EstimateInput.svelte";
 
 	let {
 		task = $bindable(),
@@ -101,28 +103,7 @@
 					placeholder="Task name"
 					class="w-full p-4 bg-transparent placeholder:text-white/25 border-none outline-hidden text-lg"
 				/>
-				<div>Est Pomodoros</div>
-				<div class="flex max-h-12 space-x-2">
-					<input
-						bind:value={editTaskCopy.estimatedPomodoros}
-						onkeydown={onKeyDown}
-						type="number"
-						required
-						class="p-4 w-24 bg-indigo-200/10 border-none active:border-none glass-morphism-basic"
-					/>
-					<button
-						onclick={() => editTaskCopy.estimatedPomodoros++}
-						tabindex="-1">+</button
-					>
-					<button
-						onclick={() =>
-							(editTaskCopy.estimatedPomodoros = Math.max(
-								0,
-								editTaskCopy.estimatedPomodoros - 1,
-							))}
-						tabindex="-1">-</button
-					>
-				</div>
+				<EstimateInput bind:value={editTaskCopy.estimatedPomodoros} onkeydown={onKeyDown} />
 			</div>
 			<div
 				class="w-full space-x-2 bg-indigo-600/20 p-4 flex justify-between"
@@ -170,11 +151,31 @@
 				</button>
 
 				<button class="w-full text-left cursor-text" onclick={onOpen}>
-					<p>{task.name}</p>
+					<p class="flex items-center gap-1.5">
+						<span>{task.name}</span>
+						{#if task.calendarEventId}
+							<span title="Synced with Google Calendar" class="inline-flex shrink-0">
+								<MaterialSymbolsEventOutline
+									class="text-base text-white/60"
+									aria-label="Synced with Google Calendar"
+								/>
+							</span>
+						{/if}
+					</p>
 				</button>
 			</div>
 			<div class="flex space-x-2 align-middle">
-				<p>{task.completedPomodoros} / {task.estimatedPomodoros}</p>
+				<p
+					title={task.estimatedPomodoros
+						? `${task.completedPomodoros} of ${task.estimatedPomodoros} estimated pomodoros done`
+						: `${task.completedPomodoros} pomodoros done`}
+				>
+					{#if task.estimatedPomodoros}
+						{task.completedPomodoros} / {task.estimatedPomodoros}
+					{:else}
+						{task.completedPomodoros} 🍅
+					{/if}
+				</p>
 				<button
 					onclick={onOpen}
 					class="hover:bg-indigo-300/40 rounded-full transition-all"

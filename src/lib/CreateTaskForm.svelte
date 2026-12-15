@@ -2,6 +2,7 @@
 	import { onMount } from "svelte";
 	import type { Task } from "./tasks";
 	import Button from "./Button.svelte";
+	import EstimateInput from "./EstimateInput.svelte";
 
 	let {
 		expanded = $bindable(false),
@@ -19,13 +20,12 @@
 		name: "",
 		description: "",
 		completedPomodoros: 0,
-		estimatedPomodoros: 1,
+		estimatedPomodoros: null,
 		done: false,
 	});
 	let newTask: Task = $state(generateNewTask());
 
 	function handleCreate() {
-		if (!newTask.estimatedPomodoros) newTask.estimatedPomodoros = 0;
 		oncreate?.($state.snapshot(newTask));
 		newTask = generateNewTask();
 		nameInput.focus();
@@ -61,27 +61,7 @@
 			placeholder="Task name"
 			class="w-full p-4 bg-transparent placeholder:text-white/25 border-none outline-hidden text-lg"
 		/>
-		<div>Est Pomodoros</div>
-		<div class="flex max-h-12 space-x-2">
-			<input
-				bind:value={newTask.estimatedPomodoros}
-				onkeydown={onKeyDown}
-				type="number"
-				required
-				class="p-4 w-24 bg-indigo-200/10 border-none active:border-none glass-morphism-basic"
-			/>
-			<button onclick={() => newTask.estimatedPomodoros++} tabindex="-1"
-				>+</button
-			>
-			<button
-				onclick={() =>
-					(newTask.estimatedPomodoros = Math.max(
-						0,
-						newTask.estimatedPomodoros - 1,
-					))}
-				tabindex="-1">-</button
-			>
-		</div>
+		<EstimateInput bind:value={newTask.estimatedPomodoros} onkeydown={onKeyDown} />
 	</div>
 	<div
 		class="w-full space-x-2 bg-indigo-600/20 p-4 flex justify-end"

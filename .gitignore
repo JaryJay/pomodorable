@@ -43,3 +43,7 @@ Cargo.lock
 
 /target
 
+
+# Google OAuth client secret downloads
+client_secret*.json
+google_oauth_client.json

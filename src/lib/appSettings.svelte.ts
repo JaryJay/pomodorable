@@ -1,0 +1,42 @@
+/** When the timer moves to the next phase by itself. */
+export type AutoStart = "always" | "breaks" | "never";
+
+export interface Settings {
+	/** Show remaining time instead of elapsed time. */
+	countdown: boolean;
+	/** Start the timer as soon as the app opens. */
+	startOnLaunch: boolean;
+	autoStartNext: AutoStart;
+	/** Phase lengths, in minutes. */
+	pomodoroMinutes: number;
+	shortBreakMinutes: number;
+	longBreakMinutes: number;
+}
+
+const STORAGE_KEY = "pomodorable.settings";
+
+const defaults: Settings = {
+	countdown: true,
+	startOnLaunch: false,
+	autoStartNext: "breaks",
+	pomodoroMinutes: 25,
+	shortBreakMinutes: 6.5,
+	longBreakMinutes: 12,
+};
+
+function load(): Settings {
+	try {
+		return { ...defaults, ...JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "{}") };
+	} catch {
+		return { ...defaults };
+	}
+}
+
+/** App settings, persisted to localStorage whenever they change. */
+export const settings: Settings = $state(load());
+
+$effect.root(() => {
+	$effect(() => {
+		localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
+	});
+});

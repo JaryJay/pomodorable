@@ -8,7 +8,14 @@ use std::{
     path::PathBuf,
     sync::Mutex,
 };
-use tauri::Manager;
+use tauri::{
+    menu::{Menu, MenuItem},
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    AppHandle, Manager, RunEvent, WindowEvent,
+};
+
+mod calendar_watch;
+mod google;
 
 // struct DiscordClientWrapper<'a> {
 //     client: Mutex<&'a mut DiscordIpcClient>
@@ -31,13 +38,42 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .plugin(tauri_plugin_opener::init())
+        .manage(google::GoogleState::default())
+        .manage(calendar_watch::CalendarQueue::default())
         .invoke_handler(tauri::generate_handler![
             load_tasks,
             save_data,
-            update_savefile_path
+            update_savefile_path,
+            google_status,
+            google_connect,
+            google_disconnect,
+            take_calendar_changes,
+            set_linked_calendar_events
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .setup(|app| {
+            setup_tray(app)?;
+            calendar_watch::start(app.handle().clone());
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            // Closing the window hides it to the tray so calendar reminders keep working.
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                let _ = window.hide();
+            }
+        })
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|app, event| {
+            // macOS: clicking the Dock icon brings the hidden window back.
+            #[cfg(target_os = "macos")]
+            if let RunEvent::Reopen { .. } = event {
+                show_main_window(app);
+            }
+            #[cfg(not(target_os = "macos"))]
+            let _ = (app, event);
+        });
 
     // client.close()?;
     // println!("Closing Discord connection...");
@@ -104,4 +140,74 @@ fn default_savepath(app_handle: &tauri::AppHandle) -> PathBuf {
     let mut path = app_handle.path().app_data_dir().unwrap();
     path.push("save.md");
     path
+}
+
+fn show_main_window(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+}
+
+fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
+    let show = MenuItem::with_id(app, "show", "Show Pomodorable", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "Quit Pomodorable", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&show, &quit])?;
+
+    let mut tray = TrayIconBuilder::with_id("main")
+        .tooltip("Pomodorable")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, event| match event.id.as_ref() {
+            "show" => show_main_window(app),
+            "quit" => app.exit(0),
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                show_main_window(tray.app_handle());
+            }
+        });
+    if let Some(icon) = app.default_window_icon() {
+        tray = tray.icon(icon.clone());
+    }
+    tray.build(app)?;
+    Ok(())
+}
+
+#[tauri::command]
+fn google_status(app_handle: AppHandle) -> google::GoogleStatus {
+    google::status(&app_handle)
+}
+
+#[tauri::command]
+async fn google_connect(app_handle: AppHandle) -> Result<(), String> {
+    google::connect(&app_handle).await
+}
+
+#[tauri::command]
+async fn google_disconnect(app_handle: AppHandle) -> Result<(), String> {
+    google::disconnect(&app_handle).await
+}
+
+#[tauri::command]
+fn take_calendar_changes(
+    queue: tauri::State<'_, calendar_watch::CalendarQueue>,
+) -> Vec<calendar_watch::CalendarChange> {
+    queue.take()
+}
+
+/// The frontend reports which events have tasks (event ID -> last synced event name).
+#[tauri::command]
+fn set_linked_calendar_events(
+    queue: tauri::State<'_, calendar_watch::CalendarQueue>,
+    events: std::collections::HashMap<String, String>,
+) {
+    queue.set_linked(events);
 }

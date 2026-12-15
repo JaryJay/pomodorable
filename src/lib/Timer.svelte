@@ -8,13 +8,13 @@
     import Button from "./Button.svelte";
     import MaterialSymbolsSkipNextRounded from "~icons/material-symbols/skip-next-rounded";
     import MaterialSymbolsSettings from "~icons/material-symbols/settings";
-    import { LONG_BREAK, POMODORO, SHORT_BREAK, states } from "./timer";
+    import { LONG_BREAK, POMODORO, SHORT_BREAK, phaseSeconds, states } from "./timer";
     import TextButton from "./TextButton.svelte";
+    import SettingsDialog from "./SettingsDialog.svelte";
     import { completedPomodoroCount } from "./store";
-    import { settings } from "./settings";
+    import { settings } from "./appSettings.svelte";
 
-    let { on = true }: { on?: boolean } = $props();
-
+    let on = $state(false);
     let intervalID = 0;
     let time = $state(0);
     let currentState = $state(0);
@@ -22,7 +22,7 @@
 
     function updateTime() {
         time++;
-        if (time >= states[currentState].time) {
+        if (time >= phaseSeconds(currentState)) {
             moveToNextState();
         }
     }
@@ -56,6 +56,11 @@
             pomodoroNumber++;
         }
         time = 0;
+
+        const autoStart =
+            settings.autoStartNext === "always" ||
+            (settings.autoStartNext === "breaks" && currentState !== POMODORO);
+        if (!autoStart) pause();
     }
 
     function setState(newState: number) {
@@ -65,7 +70,7 @@
 
     const formattedTime = $derived.by((): string => {
         const displayTime = settings.countdown
-            ? states[currentState].time - time
+            ? Math.max(0, phaseSeconds(currentState) - time)
             : time;
         const seconds = displayTime % 60;
         const minutes = (displayTime - seconds) / 60;
@@ -74,9 +79,20 @@
         return result;
     });
 
+    function start() {
+        if (on) return;
+        on = true;
+        intervalID = setInterval(updateTime, 1000);
+    }
+
+    function pause() {
+        on = false;
+        clearInterval(intervalID);
+    }
+
     onMount(() => {
-        if (on) intervalID = setInterval(updateTime, 1000);
-        return () => intervalID && clearInterval(intervalID);
+        if (settings.startOnLaunch) start();
+        return () => clearInterval(intervalID);
     });
 
     onMount(async () => {
@@ -88,17 +104,10 @@
         }
     });
 
-    const toggleTimer = () => {
-        if (on) {
-            on = false;
-            clearInterval(intervalID);
-        } else {
-            on = true;
-            intervalID = setInterval(updateTime, 1000);
-        }
-    };
+    const toggleTimer = () => (on ? pause() : start());
 
-    const openSettings = () => {};
+    let settingsOpen = $state(false);
+    const openSettings = () => (settingsOpen = true);
 </script>
 
 <div class="panel py-4 md:py-5 lg:py-6 px-2 md:px-8 grid grid-cols-12">
@@ -121,7 +130,7 @@
         <div class="text-gray-100/60 pb-2">#{pomodoroNumber}</div>
 
         <Button onclick={toggleTimer} class="w-1/2"
-            >{on ? "Pause" : "Resume"}</Button
+            >{on ? "Pause" : time === 0 ? "Start" : "Resume"}</Button
         >
     </div>
     <div class="col-span-1 flex flex-col justify-between items-end my-1">
@@ -137,3 +146,5 @@
         </TextButton>
     </div>
 </div>
+
+<SettingsDialog bind:open={settingsOpen} />
