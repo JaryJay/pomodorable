@@ -48,6 +48,12 @@
     "windows": [
       {
         "decorations": true,
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true,
+        "trafficLightPosition": {
+          "x": 12,
+          "y": 18
+        },
         "fullscreen": false,
         "height": 600,
         "resizable": true,
