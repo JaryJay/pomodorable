@@ -170,7 +170,7 @@ impl TimerState {
         }
     }
 
-    /// The menu bar text: "18:42" running, "☕ 04:12" on a break, "⏸ 18:42" paused
+    /// The menu bar text: "18:42" running, "Break 04:12" on a break, "⏸ 18:42" paused
     /// mid-phase, and nothing when idle at the start of a phase.
     fn menu_bar_title(&self, now: DateTime<Utc>) -> Option<String> {
         if !self.config.show_in_menu_bar {
@@ -179,8 +179,8 @@ impl TimerState {
         self.countdown(now)
     }
 
-    /// The window title: "18:42 · Write report — Pomodorable" while focusing,
-    /// "☕ 04:12 — Pomodorable" on a break, and the task alone when idle.
+    /// The window title: "18:42 · Write report – Pomodorable" while focusing,
+    /// "Break 04:12 – Pomodorable" on a break, and the task alone when idle.
     fn window_title(&self, now: DateTime<Utc>) -> String {
         let task = (self.phase == Phase::Pomodoro)
             .then(|| self.current_task.as_ref().map(|t| t.name.as_str()))
@@ -189,11 +189,12 @@ impl TimerState {
         if parts.is_empty() {
             "Pomodorable".to_string()
         } else {
-            format!("{} — Pomodorable", parts.join(" · "))
+            format!("{} – Pomodorable", parts.join(" · "))
         }
     }
 
-    /// The time left with ⏸ or ☕ in front, or nothing when idle at the start of a phase.
+    /// The time left, after "⏸ " when paused and "Break " on a break; nothing when
+    /// idle at the start of a phase.
     fn countdown(&self, now: DateTime<Utc>) -> Option<String> {
         let remaining = self.remaining_ms(now);
         if !self.running() && remaining == self.config.duration_ms(self.phase) {
@@ -204,8 +205,9 @@ impl TimerState {
         let mut title = String::new();
         if !self.running() {
             title.push_str("⏸ ");
-        } else if self.phase != Phase::Pomodoro {
-            title.push_str("☕ ");
+        }
+        if self.phase != Phase::Pomodoro {
+            title.push_str("Break ");
         }
         title.push_str(&time);
         Some(title)
@@ -719,15 +721,15 @@ mod tests {
         let mut t = timer();
         assert_eq!(t.window_title(at(0)), "Pomodorable");
         t.current_task = Some(CurrentTask { id: 1, name: "Write report".into() });
-        assert_eq!(t.window_title(at(0)), "Write report — Pomodorable");
+        assert_eq!(t.window_title(at(0)), "Write report – Pomodorable");
         t.start(at(0));
-        assert_eq!(t.window_title(at(78)), "23:42 · Write report — Pomodorable");
+        assert_eq!(t.window_title(at(78)), "23:42 · Write report – Pomodorable");
         t.pause(at(78));
-        assert_eq!(t.window_title(at(90)), "⏸ 23:42 · Write report — Pomodorable");
+        assert_eq!(t.window_title(at(90)), "⏸ 23:42 · Write report – Pomodorable");
         // Breaks don't name the task, and still show the time with the tray countdown off.
         t.config.show_in_menu_bar = false;
         t.enter_phase(Phase::ShortBreak, true, at(100));
-        assert_eq!(t.window_title(at(160)), "☕ 04:00 — Pomodorable");
+        assert_eq!(t.window_title(at(160)), "Break 04:00 – Pomodorable");
     }
 
     #[test]
@@ -785,7 +787,9 @@ mod tests {
         assert_eq!(t.menu_bar_title(at(90)), None);
         t.config.show_in_menu_bar = true;
         t.enter_phase(Phase::ShortBreak, true, at(100));
-        assert_eq!(t.menu_bar_title(at(100)).as_deref(), Some("☕ 05:00"));
+        assert_eq!(t.menu_bar_title(at(100)).as_deref(), Some("Break 05:00"));
+        t.pause(at(160));
+        assert_eq!(t.menu_bar_title(at(160)).as_deref(), Some("⏸ Break 04:00"));
     }
 
     #[test]
