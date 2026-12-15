@@ -197,7 +197,7 @@
 	aria-label="{task.name}{task.done ? ', done' : ''}"
 	aria-keyshortcuts="Space Enter Shift+Enter Escape Backspace + - ArrowUp ArrowDown Alt+ArrowUp Alt+ArrowDown"
 	onkeydown={onCardKeyDown}
-	class="group flex flex-col gap-2 p-3 pl-1 rounded-md bg-indigo-300/40 border border-indigo-200/40 bg-clip-padding backdrop-blur-[2px] shadow-lg transition-all outline-hidden focus-visible:ring-2 focus-visible:ring-white/80 {selected
+	class="group flex flex-col gap-2 p-3 pl-1 text-left rounded-md bg-indigo-300/40 border border-indigo-200/40 bg-clip-padding backdrop-blur-[2px] shadow-lg transition-all outline-hidden focus-visible:ring-2 focus-visible:ring-white/80 {selected
 		? 'border-l-4 border-l-white'
 		: ''}"
 	class:opacity-30={dragged}
@@ -311,15 +311,20 @@
 	</div>
 
 	{#if notesOpen}
-		<textarea
-			bind:this={notesInput}
-			value={task.description ?? ""}
-			onblur={(event) => commitNotes(event.currentTarget)}
-			onkeydown={onNotesKeyDown}
-			placeholder="Notes…"
-			aria-label="Notes for {task.name}"
-			rows="3"
-			class="ml-7 resize-y rounded-xs bg-black/15 p-2 text-sm outline-hidden placeholder:text-white/40 focus:bg-black/25"
-		></textarea>
+		<!-- Spacers match the drag handle and check button, so notes line up with the name. -->
+		<div class="flex gap-2">
+			<span class="w-[1.125rem] shrink-0" aria-hidden="true"></span>
+			<span class="w-6 shrink-0" aria-hidden="true"></span>
+			<textarea
+				bind:this={notesInput}
+				value={task.description ?? ""}
+				onblur={(event) => commitNotes(event.currentTarget)}
+				onkeydown={onNotesKeyDown}
+				placeholder="Notes…"
+				aria-label="Notes for {task.name}"
+				rows="3"
+				class="min-w-0 grow -mx-1 px-1 py-1 resize-y rounded-xs bg-black/15 text-sm outline-hidden placeholder:text-white/40 focus:bg-black/25"
+			></textarea>
+		</div>
 	{/if}
 </div>
