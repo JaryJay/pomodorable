@@ -5,6 +5,7 @@ use std::{
     fs::{self, OpenOptions},
     io::Write,
     path::PathBuf,
+    sync::Mutex,
 };
 
 use chrono::{DateTime, Utc};
@@ -12,6 +13,11 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
 
 const HISTORY_FILE: &str = "history.jsonl";
+
+/// Held while changing the file. The timer (finishing a pomodoro) and sync
+/// (merging other devices') both add entries, each after checking which are
+/// new: without it, both could add the same one.
+static WRITING: Mutex<()> = Mutex::new(());
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -52,6 +58,7 @@ fn append_new(app: &AppHandle, entries: &[HistoryEntry]) -> usize {
     let Some(path) = history_path(app) else {
         return 0;
     };
+    let _writing = WRITING.lock().unwrap_or_else(|e| e.into_inner());
     let mut known: std::collections::HashSet<String> =
         get_history(app.clone()).iter().map(HistoryEntry::sync_id).collect();
     let lines: Vec<String> = entries
@@ -97,6 +104,7 @@ pub fn history_merge(app: AppHandle, entries: Vec<HistoryEntry>) -> usize {
 /// to the account, and come back with it.
 #[tauri::command]
 pub fn history_clear(app: AppHandle) -> Result<(), String> {
+    let _writing = WRITING.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(path) = history_path(&app).filter(|p| p.exists()) {
         fs::remove_file(path).map_err(|e| e.to_string())?;
     }
