@@ -17,7 +17,7 @@ export interface ShopItem {
 	id: string;
 	kind: ItemKind;
 	name: string;
-	/** 0 for the free defaults. */
+	/** What it costs before anything's been bought (see priceOf); 0 for the free defaults. */
 	price: number;
 	/** What equipping sets: a theme or background name, or a sound name. */
 	value: string;
@@ -94,6 +94,24 @@ export interface Wallet {
 export const rewards: { wallet: Wallet | null } = $state({ wallet: null });
 
 export const owns = (item: ShopItem) => item.price === 0 || !!rewards.wallet?.owned.includes(item.id);
+
+/**
+ * Each paid item bought makes every other one cost this much more, so the
+ * whole shop takes months to unlock, not days. The server (buy_item) charges
+ * the same.
+ */
+export const PRICE_GROWTH = 1.2;
+
+/** What an item costs after `bought` paid items, to the nearest 10 coins. */
+export const priceAfter = (base: number, bought: number) =>
+	base === 0 ? 0 : Math.round((base * PRICE_GROWTH ** bought) / 10) * 10;
+
+/** How many paid items are owned. */
+const paidOwned = () =>
+	(rewards.wallet?.owned ?? []).filter((id) => (catalog.find((i) => i.id === id)?.price ?? 0) > 0).length;
+
+/** What an item costs now. */
+export const priceOf = (item: ShopItem) => priceAfter(item.price, paidOwned());
 
 /** XP a pomodoro of this length earns (mirrors xp_for in rewards.rs). */
 export const xpFor = (durationMs: number) => Math.min(180, Math.max(0, Math.floor(durationMs / 60_000)));

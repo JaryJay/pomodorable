@@ -6,7 +6,7 @@
 	import MaterialSymbolsCheckRounded from "~icons/material-symbols/check-rounded";
 	import MaterialSymbolsVolumeUpOutline from "~icons/material-symbols/volume-up-outline";
 	import { settings } from "./appSettings.svelte";
-	import { buy, catalog, refreshWallet, owns, rewards, type ItemKind, type ShopItem } from "./rewards.svelte";
+	import { buy, catalog, priceOf, refreshWallet, owns, rewards, type ItemKind, type ShopItem } from "./rewards.svelte";
 	import XpBar from "./XpBar.svelte";
 	import { account } from "./sync/account.svelte";
 
@@ -68,7 +68,8 @@
 				<XpBar />
 				<p class="text-sm text-white/70">
 					Finish pomodoros to earn XP: one per focused minute, overtime included. Every XP is also a coin
-					to spend here; spending never lowers your level.
+					to spend here; spending never lowers your level. Each thing you buy makes the rest a bit
+					pricier.
 				</p>
 			</div>
 
@@ -93,6 +94,7 @@
 						{#each catalog.filter((i) => i.kind === section.kind) as item (item.id)}
 							{@const owned = owns(item)}
 							{@const equipped = owned && isEquipped(item)}
+							{@const price = priceOf(item)}
 							<div
 								class="flex flex-col gap-2 rounded-sm border p-2 transition-all {equipped
 									? 'border-white/70 bg-white/15'
@@ -124,16 +126,16 @@
 									{:else}
 										<button
 											onclick={() => purchase(item)}
-											disabled={!account.user || coins < item.price || buying !== null}
+											disabled={!account.user || coins < price || buying !== null}
 											title={!account.user
 												? "Sign in to buy"
-												: coins < item.price
-													? `${item.price - coins} more coins needed`
-													: `Buy for ${item.price} coins`}
+												: coins < price
+													? `${price - coins} more coins needed`
+													: `Buy for ${price} coins`}
 											class="flex items-center gap-0.5 rounded-xs bg-white/90 px-2 py-0.5 text-xs font-semibold text-accent-900 hover:bg-white disabled:bg-white/20 disabled:text-white/70 disabled:font-normal transition-all"
 										>
-											{#if !account.user || coins < item.price}<MaterialSymbolsLockOutline />{/if}
-											{item.price}
+											{#if !account.user || coins < price}<MaterialSymbolsLockOutline />{/if}
+											{price}
 										</button>
 									{/if}
 								</div>
