@@ -81,12 +81,6 @@ class TaskStore {
 		return this.#write();
 	}
 
-	/** Ties the sync state to an account. Another account starts over. */
-	useAccount(userId: string): Promise<void> {
-		if (this.sync.userId === userId) return Promise.resolve();
-		return this.applySync(emptySync(userId));
-	}
-
 	/** Empties the list and forgets the account (signing out: the tasks are the account's). */
 	clear(): Promise<void> {
 		return this.applySync(emptySync(null), []);

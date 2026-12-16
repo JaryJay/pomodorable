@@ -213,11 +213,15 @@ export async function buyForAccount(itemId: string) {
 const taskQueue = serial();
 
 /** Waits for the tasks to load and ties their sync state to the account. False when signed out. */
+/**
+ * Whether the task list belongs to the signed-in account yet. Until the
+ * first download after signing in joins them (see downloadTasks), uploads
+ * and other devices' changes wait: that join puts this device's tasks after
+ * the account's.
+ */
 async function tasksForAccount(): Promise<boolean> {
 	await taskStore.ready;
-	if (!account.user) return false;
-	await taskStore.useAccount(account.user.id);
-	return true;
+	return !!account.user && taskStore.sync.userId === account.user.id;
 }
 
 function uploadTasks() {
@@ -271,13 +275,17 @@ async function applyTaskRows(rows: TaskRow[]) {
 
 function downloadTasks() {
 	return taskQueue(async () => {
-		if (!(await tasksForAccount())) return;
+		await taskStore.ready;
+		const userId = account.user?.id;
+		if (!userId) return;
 		const { data, error } = await supabase.from("tasks").select("*");
 		if (error) throw error;
-		if (Object.keys(taskStore.sync.synced).length === 0) {
+		if (account.user?.id !== userId) return;
+		if (taskStore.sync.userId !== userId) {
 			// Just signed in: the account's tasks, then this device's after them.
+			// (Deletions made signed out aren't the account's to make.)
 			const joined = appendToAccount($state.snapshot(taskStore.tasks), data);
-			await taskStore.applySync({ ...taskStore.sync, synced: joined.snapshot }, joined.tasks);
+			await taskStore.applySync({ userId, synced: joined.snapshot, deleted: [] }, joined.tasks);
 		} else {
 			await applyTaskRows(data);
 		}
