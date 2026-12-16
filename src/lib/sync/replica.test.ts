@@ -5,6 +5,8 @@ import {
 	Replica,
 	TASK,
 	addCalendarTask,
+	appendTasks,
+	seedTasks,
 	calendarTaskId,
 	mergeFields,
 	placeTasks,
@@ -333,6 +335,32 @@ describe("merging", () => {
 		expect(placed.filter((p, i) => p === current[i])).toHaveLength(2); // a longest run kept
 		expect(placed[3]).toBe("a3");
 		expect([...placed].sort()).toEqual(placed);
+	});
+
+	test("signing in puts the signed-out tasks after the account's, keeping their pomodoros", () => {
+		const t = (id: number, name: string, extra = {}): Task => ({ id, name, description: "", completedPomodoros: 0, done: false, ...extra });
+		const account = new Replica(at(5, "acct"));
+		writeTasks(account, [t(1, "mine"), t(2, "both")]);
+		const local = new Replica(at(9, "here"));
+		seedTasks(local, [t(3, "old", { completedPomodoros: 4 }), t(2, "both, edited signed out")], new Map([[3, 1]]));
+		writeTasks(local, [...readTasks(local, new Map()), t(4, "new")]);
+		appendTasks(account, local);
+		const list = readTasks(account, new Map());
+		expect(list.map((x) => x.name)).toEqual(["mine", "both", "old", "new"]);
+		expect(list.find((x) => x.id === 3)?.completedPomodoros).toBe(3); // 4 counted, 1 of them in history
+		// The appended ones go to the server.
+		expect(account.outbox().records.map((r) => r.id).sort()).toEqual(["1", "2", "3", "4"]);
+	});
+
+	test("records from another profile are sent on only if they change something", () => {
+		const r = new Replica(at(5));
+		r.set("settings", "settings", { theme: "rose" });
+		r.confirm(r.outbox().token);
+		r.merge([{ kind: "settings", id: "settings", fields: { theme: { v: "teal", t: ZERO_STAMP } } }], { upload: true });
+		expect(r.pendingCount).toBe(0);
+		r.merge([{ kind: "settings", id: "settings", fields: { theme: { v: "teal", t: "999999999999999:000000:x" } } }], { upload: true });
+		expect(r.pendingCount).toBe(1);
+		expect(r.value("settings", "settings", "theme")).toBe("teal");
 	});
 
 	test("calendar task ids are stable safe integers", () => {

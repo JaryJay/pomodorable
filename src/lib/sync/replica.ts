@@ -122,10 +122,15 @@ export class Replica {
 		return true;
 	}
 
-	/** Merges records from elsewhere. Returns the kinds that changed. */
-	merge(records: SyncRecord[]): Set<string> {
+	/**
+	 * Merges records from elsewhere. Returns the kinds that changed. With
+	 * `upload`, records that changed are also sent on (for records from
+	 * another profile on this device, which the server hasn't seen).
+	 */
+	merge(records: SyncRecord[], { upload = false } = {}): Set<string> {
 		const changed = new Set<string>();
 		for (const incoming of records) {
+			if (upload && this.#changes(incoming)) this.#pending.set(keyOf(incoming.kind, incoming.id), ++this.#edits);
 			for (const field of Object.values(incoming.fields)) this.clock.observe(field.t);
 			const key = keyOf(incoming.kind, incoming.id);
 			const record = this.#records.get(key);
@@ -137,6 +142,12 @@ export class Replica {
 			}
 		}
 		return changed;
+	}
+
+	/** Whether merging `incoming` would change anything. */
+	#changes(incoming: SyncRecord): boolean {
+		const record = this.#records.get(keyOf(incoming.kind, incoming.id));
+		return !record || Object.entries(incoming.fields).some(([name, field]) => wins(field, record.fields[name]));
 	}
 
 	/** Records to send to the server, and a token to confirm them with once it has them. */
@@ -256,6 +267,38 @@ export function addCalendarTask(replica: Replica, task: Task): boolean {
 		deleted: false,
 		pomodoroBase: 0,
 	});
+}
+
+/**
+ * Tasks from the task file used before records, stamped as old as can be:
+ * the account's copy of any of them wins. `counts` are pomodoros in history
+ * per task; the rest of a task's count becomes its `pomodoroBase`.
+ */
+export function seedTasks(replica: Replica, tasks: Task[], counts: ReadonlyMap<number, number>) {
+	const positions = placeTasks(tasks.map(() => undefined));
+	tasks.forEach((task, i) =>
+		replica.seed(TASK, String(task.id), {
+			...taskValues(task),
+			position: positions[i],
+			deleted: false,
+			pomodoroBase: Math.max(0, (task.completedPomodoros ?? 0) - (counts.get(task.id) ?? 0)),
+		}),
+	);
+}
+
+/**
+ * Adds `source`'s tasks after `target`'s, as edits made now (signing in adds
+ * the signed-out tasks to the account). Tasks `target` has already, even
+ * deleted, are left as they are there.
+ */
+export function appendTasks(target: Replica, source: Replica) {
+	const none = new Map<number, number>();
+	const extra = readTasks(source, none).filter((t) => !target.get(TASK, String(t.id)));
+	if (extra.length === 0) return;
+	writeTasks(target, [...readTasks(target, none), ...extra]);
+	for (const task of extra) {
+		target.set(TASK, String(task.id), { pomodoroBase: source.value(TASK, String(task.id), "pomodoroBase") ?? 0 });
+	}
 }
 
 /**
