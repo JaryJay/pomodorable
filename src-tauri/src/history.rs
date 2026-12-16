@@ -1,7 +1,9 @@
-//! A log of finished pomodoros, for stats. Stored as JSON lines (one entry per
-//! line) in history.jsonl, so recording one is a cheap append.
+//! A log of finished pomodoros, for stats and XP. Stored as JSON lines (one
+//! entry per line) in each profile's history.jsonl (see profile.rs), so
+//! recording one is a cheap append.
 
 use std::{
+    collections::HashMap,
     fs::{self, OpenOptions},
     io::Write,
     path::PathBuf,
@@ -10,14 +12,16 @@ use std::{
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Emitter};
 
-const HISTORY_FILE: &str = "history.jsonl";
+use crate::profile;
+
+pub const HISTORY_FILE: &str = "history.jsonl";
 
 /// Held while changing the file. The timer (finishing a pomodoro) and sync
 /// (merging other devices') both add entries, each after checking which are
 /// new: without it, both could add the same one.
-static WRITING: Mutex<()> = Mutex::new(());
+pub static WRITING: Mutex<()> = Mutex::new(());
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -37,10 +41,8 @@ pub struct HistoryEntry {
     pub task_name: Option<String>,
 }
 
-fn history_path(app: &AppHandle) -> Option<PathBuf> {
-    let dir = app.path().app_data_dir().ok()?;
-    fs::create_dir_all(&dir).ok()?;
-    Some(dir.join(HISTORY_FILE))
+fn history_path(app: &AppHandle, profile: Option<&str>) -> Result<PathBuf, String> {
+    Ok(profile::dir(app, profile)?.join(HISTORY_FILE))
 }
 
 impl HistoryEntry {
@@ -53,64 +55,70 @@ impl HistoryEntry {
     }
 }
 
-/// Adds the entries not already recorded (by id). Returns how many were new,
-/// or why they couldn't be written.
-fn append_new(app: &AppHandle, entries: &[HistoryEntry]) -> Result<usize, String> {
-    let path = history_path(app).ok_or("No place to keep history")?;
+/// Records a pomodoro this device finished, in the profile in use. Ok(false)
+/// if it was already recorded, e.g. another device finished the same synced
+/// pomodoro first.
+pub fn record(app: &AppHandle, entry: &HistoryEntry) -> Result<bool, String> {
+    let path = history_path(app, None)?;
     let _writing = WRITING.lock().unwrap_or_else(|e| e.into_inner());
-    let mut known: std::collections::HashSet<String> =
-        get_history(app.clone()).iter().map(HistoryEntry::sync_id).collect();
-    let lines: Vec<String> = entries
-        .iter()
-        .filter(|e| known.insert(e.sync_id()))
-        .filter_map(|e| serde_json::to_string(e).ok())
-        .collect();
-    if lines.is_empty() {
-        return Ok(0);
+    if read(&path).iter().any(|e| e.sync_id() == entry.sync_id()) {
+        return Ok(false);
     }
+    let line = serde_json::to_string(entry).map_err(|e| e.to_string())?;
     OpenOptions::new()
         .create(true)
         .append(true)
         .open(path)
-        .and_then(|mut file| lines.iter().try_for_each(|line| writeln!(file, "{line}")))
+        .and_then(|mut file| writeln!(file, "{line}"))
         .map_err(|e| format!("Could not record pomodoro history: {e}"))?;
-    Ok(lines.len())
+    Ok(true)
 }
 
-/// Records a pomodoro this device finished. Ok(false) if it was already
-/// recorded, e.g. another device finished the same synced pomodoro first.
-pub fn record(app: &AppHandle, entry: &HistoryEntry) -> Result<bool, String> {
-    append_new(app, std::slice::from_ref(entry)).map(|added| added == 1)
-}
-
-/// Adds pomodoros finished on other devices. Returns how many were new, and
-/// tells the frontend ("history-changed") so stats and XP update.
+/// Takes pomodoros from the account: adds new ones, and replaces ones whose
+/// copy here differs (the server keeps the first copy of each, and every
+/// device follows it). Returns how many changed, and if that's the profile in
+/// use tells the app ("history-changed") so stats and XP update.
 #[tauri::command]
-pub fn history_merge(app: AppHandle, entries: Vec<HistoryEntry>) -> Result<usize, String> {
-    let added = append_new(&app, &entries)?;
-    if added > 0 {
-        let _ = app.emit("history-changed", added);
-    }
-    Ok(added)
-}
-
-/// Forgets every recorded pomodoro. Signing out does this: the pomodoros belong
-/// to the account, and come back with it.
-#[tauri::command]
-pub fn history_clear(app: AppHandle) -> Result<(), String> {
+pub fn history_merge(app: AppHandle, profile: String, entries: Vec<HistoryEntry>) -> Result<usize, String> {
+    let path = history_path(&app, Some(&profile))?;
     let _writing = WRITING.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(path) = history_path(&app).filter(|p| p.exists()) {
-        fs::remove_file(path).map_err(|e| e.to_string())?;
+    let mut history = read(&path);
+    let index: HashMap<String, usize> = history.iter().enumerate().map(|(i, e)| (e.sync_id(), i)).collect();
+    let mut changed = 0;
+    for mut entry in entries {
+        entry.id = Some(entry.sync_id());
+        match index.get(&entry.sync_id()) {
+            Some(&i) if same(&history[i], &entry) => {}
+            Some(&i) => {
+                history[i] = entry;
+                changed += 1;
+            }
+            None => {
+                history.push(entry);
+                changed += 1;
+            }
+        }
     }
-    let _ = app.emit("history-changed", 0);
-    Ok(())
+    if changed > 0 {
+        let text: String = history
+            .iter()
+            .filter_map(|e| serde_json::to_string(e).ok())
+            .map(|line| line + "\n")
+            .collect();
+        profile::write_atomic(&path, text.as_bytes())?;
+        if profile == profile::current() {
+            let _ = app.emit("history-changed", changed);
+        }
+    }
+    Ok(changed)
 }
 
-/// All recorded pomodoros, oldest first. Unreadable lines are skipped.
-#[tauri::command]
-pub fn get_history(app: AppHandle) -> Vec<HistoryEntry> {
-    history_path(&app)
-        .and_then(|p| fs::read_to_string(p).ok())
+fn same(a: &HistoryEntry, b: &HistoryEntry) -> bool {
+    serde_json::to_value(a).ok() == serde_json::to_value(b).ok()
+}
+
+fn read(path: &PathBuf) -> Vec<HistoryEntry> {
+    fs::read_to_string(path)
         .map(|text| {
             text.lines()
                 .filter_map(|line| serde_json::from_str::<HistoryEntry>(line).ok())
@@ -121,6 +129,13 @@ pub fn get_history(app: AppHandle) -> Vec<HistoryEntry> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// A profile's recorded pomodoros (the one in use if none is named), oldest
+/// first. Unreadable lines are skipped.
+#[tauri::command]
+pub fn get_history(app: AppHandle, profile: Option<String>) -> Vec<HistoryEntry> {
+    history_path(&app, profile.as_deref()).map(|p| read(&p)).unwrap_or_default()
 }
 
 #[cfg(test)]

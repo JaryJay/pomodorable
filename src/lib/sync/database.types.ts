@@ -25,8 +25,8 @@ export type Database = {
           duration_ms: number
           id: string
           overtime_ms: number
+          seq: number
           started_at: string | null
-          synced_at: string
           task_id: number | null
           task_name: string | null
           user_id: string
@@ -37,8 +37,8 @@ export type Database = {
           duration_ms: number
           id: string
           overtime_ms?: number
+          seq?: number
           started_at?: string | null
-          synced_at?: string
           task_id?: number | null
           task_name?: string | null
           user_id?: string
@@ -48,8 +48,8 @@ export type Database = {
           duration_ms?: number
           id?: string
           overtime_ms?: number
+          seq?: number
           started_at?: string | null
-          synced_at?: string
           task_id?: number | null
           task_name?: string | null
           user_id?: string
@@ -83,6 +83,7 @@ export type Database = {
           item_id: string
           price: number
           purchased_at: string
+          seq: number
           user_id: string
         }
         ComputedFields: never
@@ -90,12 +91,14 @@ export type Database = {
           item_id: string
           price: number
           purchased_at?: string
+          seq?: number
           user_id?: string
         }
         Update: {
           item_id?: string
           price?: number
           purchased_at?: string
+          seq?: number
           user_id?: string
         }
         Relationships: [
@@ -108,21 +111,27 @@ export type Database = {
           },
         ]
       }
-      settings: {
+      records: {
         Row: {
-          data: NonNullable<Json>
-          updated_at: string
+          fields: NonNullable<Json>
+          id: string
+          kind: string
+          seq: number
           user_id: string
         }
         ComputedFields: never
         Insert: {
-          data?: NonNullable<Json>
-          updated_at?: string
+          fields: NonNullable<Json>
+          id: string
+          kind: string
+          seq: number
           user_id?: string
         }
         Update: {
-          data?: NonNullable<Json>
-          updated_at?: string
+          fields?: NonNullable<Json>
+          id?: string
+          kind?: string
+          seq?: number
           user_id?: string
         }
         Relationships: []
@@ -143,77 +152,6 @@ export type Database = {
         }
         Relationships: []
       }
-      tasks: {
-        Row: {
-          calendar_event_id: string | null
-          calendar_event_name: string | null
-          calendar_event_url: string | null
-          completed_pomodoros: number
-          deleted_at: string | null
-          description: string
-          done: boolean
-          estimated_pomodoros: number | null
-          id: number
-          name: string
-          position: number
-          updated_at: string
-          user_id: string
-        }
-        ComputedFields: never
-        Insert: {
-          calendar_event_id?: string | null
-          calendar_event_name?: string | null
-          calendar_event_url?: string | null
-          completed_pomodoros?: number
-          deleted_at?: string | null
-          description?: string
-          done?: boolean
-          estimated_pomodoros?: number | null
-          id: number
-          name: string
-          position?: number
-          updated_at?: string
-          user_id?: string
-        }
-        Update: {
-          calendar_event_id?: string | null
-          calendar_event_name?: string | null
-          calendar_event_url?: string | null
-          completed_pomodoros?: number
-          deleted_at?: string | null
-          description?: string
-          done?: boolean
-          estimated_pomodoros?: number | null
-          id?: number
-          name?: string
-          position?: number
-          updated_at?: string
-          user_id?: string
-        }
-        Relationships: []
-      }
-      timer_state: {
-        Row: {
-          data: NonNullable<Json>
-          device_id: string
-          updated_at: string
-          user_id: string
-        }
-        ComputedFields: never
-        Insert: {
-          data: NonNullable<Json>
-          device_id: string
-          updated_at?: string
-          user_id?: string
-        }
-        Update: {
-          data?: NonNullable<Json>
-          device_id?: string
-          updated_at?: string
-          user_id?: string
-        }
-        Relationships: []
-      }
     }
     Views: {
       wallet: {
@@ -227,6 +165,14 @@ export type Database = {
     }
     Functions: {
       buy_item: { Args: { item: string }; Returns: number }
+      lock_sync: { Args: Record<PropertyKey, never>; Returns: string }
+      merge_fields: { Args: { current: Json; incoming: Json }; Returns: Json }
+      pull_changes: {
+        Args: { after: number; max_rows?: number }
+        Returns: Json
+      }
+      push_pomodoros: { Args: { rows: Json }; Returns: undefined }
+      push_records: { Args: { rows: Json }; Returns: undefined }
     }
     Enums: {
       [_ in never]: never

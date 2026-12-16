@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { settings } from "./appSettings.svelte";
 import { account } from "./sync/account.svelte";
-import { buyForAccount } from "./sync/sync.svelte";
+import { buyForAccount } from "./sync/engine.svelte";
 
 /**
  * Rewards: XP comes only from finished pomodoros (1 per focused minute, overtime

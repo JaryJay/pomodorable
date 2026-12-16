@@ -1,7 +1,7 @@
 <script lang="ts">
 	import MaterialSymbolsAccountCircleOutline from "~icons/material-symbols/account-circle-outline";
 	import { account, signIn } from "./sync/account.svelte";
-	import { signOutOfAccount, syncStatus } from "./sync/sync.svelte";
+	import { signOutOfAccount, syncStatus } from "./sync/engine.svelte";
 
 	/** Changes that hadn't synced when signing out was tried; signing out waits for a yes. */
 	let unsynced = $state(0);

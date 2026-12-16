@@ -1,97 +1,161 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { settings } from "./appSettings.svelte";
-import { newTaskId, type CalendarChange, type Task } from "./tasks";
-import type { PomodoroCompleted } from "./timer";
-import type { Snapshot } from "./sync/taskMerge";
+import { getHistory } from "./stats";
+import { clock } from "./sync/device";
+import {
+	Replica,
+	TASK,
+	addCalendarTask,
+	calendarTaskId,
+	readTasks,
+	seedTasks,
+	stable,
+	writeTasks,
+	type ReplicaState,
+	type SyncRecord,
+} from "./sync/replica";
+import { type CalendarChange, type Task } from "./tasks";
+
+/** The profile used while signed out (see profile.rs). */
+export const LOCAL = "local";
+
+/** A profile's saved sync data: its records, and how far it has synced. */
+interface ProfileFile {
+	replica: ReplicaState;
+	/** The account's changes up to this number are in. */
+	cursor: number;
+	/** Pomodoros the account is known to have. */
+	uploaded: string[];
+}
+
+/** A profile's data, loaded. */
+export interface ProfileData {
+	replica: Replica;
+	cursor: number;
+	uploaded: Set<string>;
+}
+
+/** Pomodoros in history per task. */
+async function countPomodoros(profile: string): Promise<Map<number, number>> {
+	const counts = new Map<number, number>();
+	for (const entry of await getHistory(profile)) {
+		if (entry.taskId !== null) counts.set(entry.taskId, (counts.get(entry.taskId) ?? 0) + 1);
+	}
+	return counts;
+}
 
 /**
- * What sync remembers about the tasks. It's saved in the same file as the
- * tasks, in the same write, so the two can never disagree.
+ * Loads a profile's data. The first time, the profile in use takes in the
+ * task file from before records.
  */
-export interface TaskSyncState {
-	/** The account the tasks belong to; null for tasks made while signed out. */
-	userId: string | null;
-	/** Each task as the server last had it, as far as this device knows. */
-	synced: Snapshot;
-	/** Tasks deleted on this device whose deletion hasn't reached the server yet. */
-	deleted: number[];
+export async function loadProfile(profile: string): Promise<ProfileData> {
+	const text = await invoke<string | null>("load_records", { profile });
+	if (text) {
+		const file: ProfileFile = JSON.parse(text);
+		return { replica: new Replica(clock, file.replica), cursor: file.cursor ?? 0, uploaded: new Set(file.uploaded) };
+	}
+	const replica = new Replica(clock);
+	if (profile === (await invoke<string>("profile_get"))) {
+		const legacy = await invoke<string | null>("take_legacy_tasks");
+		if (legacy) {
+			const data = JSON.parse(legacy || "[]");
+			const tasks: Task[] = Array.isArray(data) ? data : (data.tasks ?? []);
+			seedTasks(replica, tasks, await countPomodoros(profile));
+		}
+	}
+	return { replica, cursor: 0, uploaded: new Set() };
 }
 
-/** The save file. Older versions saved the task list alone. */
-interface SaveFile {
-	tasks: Task[];
-	sync: TaskSyncState;
-}
+const writes = new Map<string, Promise<unknown>>();
 
-const emptySync = (userId: string | null): TaskSyncState => ({ userId, synced: {}, deleted: [] });
-
-function parseSaveFile(text: string): SaveFile {
-	const data = JSON.parse(text || "[]");
-	if (Array.isArray(data)) return { tasks: data, sync: emptySync(null) };
-	return { tasks: data.tasks ?? [], sync: data.sync ?? emptySync(null) };
+/** Saves a profile's data. Saves of one profile go to disk one at a time, in order. */
+export function saveProfile(profile: string, data: ProfileData): Promise<void> {
+	const file: ProfileFile = { replica: data.replica.toJSON(), cursor: data.cursor, uploaded: [...data.uploaded] };
+	const text = JSON.stringify(file);
+	const written = (writes.get(profile) ?? Promise.resolve()).then(() =>
+		invoke<void>("save_records", { profile, data: text }),
+	);
+	writes.set(profile, written.catch(console.error));
+	return written;
 }
 
 /**
- * The task list: what's in it, saving it, and the changes that come from
- * outside the list itself (calendar events, finished pomodoros, other devices).
- * The top task is the current one: finished pomodoros count toward it.
+ * The task list of the profile in use (see profile.rs): what's in it, saving
+ * it, and the changes that come from outside the list itself (calendar events,
+ * finished pomodoros, other devices). The top task is the current one:
+ * finished pomodoros count toward it.
+ *
+ * The list is read from synced records (see sync/replica.ts), and edits to it
+ * are written back to them on save. A task's pomodoro count is worked out
+ * from history, so a pomodoro counts once however many devices report it.
  */
 class TaskStore {
 	tasks: Task[] = $state([]);
-	/** The sync state that goes with `tasks`. Replace it with `applySync`. */
-	sync: TaskSyncState = emptySync(null);
-	/** Called after each save of this device's own changes (sync uploads them). */
+	/** The profile shown: "local" or a user id. Null until loaded. */
+	profile: string | null = $state(null);
+	/** Its sync data. Replaced when the profile changes. */
+	data: ProfileData = { replica: new Replica(clock), cursor: 0, uploaded: new Set() };
+	/** Called after this device's own changes are saved (sync uploads them). */
 	onLocalChange: (() => void) | null = null;
-	/** Resolves once the saved tasks are loaded. */
+	/** Resolves once the first profile is loaded. */
 	readonly ready: Promise<void>;
 
 	#loaded!: () => void;
-	/** Ids as last saved, to see which tasks a save removes. */
-	#savedIds = new Set<number>();
-	/** Writes go to disk one at a time, in order. */
-	#writes: Promise<unknown> = Promise.resolve();
+	#counts = new Map<number, number>();
 
 	constructor() {
 		this.ready = new Promise((resolve) => (this.#loaded = resolve));
 	}
 
-	/**
-	 * Saves this device's own changes. Tasks no longer in the list are recorded
-	 * as deleted here, for sync to delete everywhere; a task that comes back
-	 * (an undo) isn't deleted after all.
-	 */
+	/** Saves this device's own changes to the list: edits, moves, new and deleted tasks. */
 	save(): Promise<void> {
-		const ids = new Set(this.tasks.map((t) => t.id));
-		const removed = [...this.#savedIds].filter((id) => !ids.has(id));
-		const deleted = [...new Set([...this.sync.deleted, ...removed])].filter((id) => !ids.has(id));
-		this.sync = { ...this.sync, deleted };
-		const saved = this.#write();
-		this.onLocalChange?.();
-		return saved;
+		if (this.profile === null) return Promise.resolve();
+		const changed = writeTasks(this.data.replica, $state.snapshot(this.tasks));
+		this.#show();
+		if (!changed) return Promise.resolve();
+		return this.#changedHere();
 	}
 
 	/**
-	 * Saves new sync state, and the task list sync merged other devices'
-	 * changes into, if any. Nothing here counts as this device's change.
+	 * Takes in records from the account, if `profile` is still the one in use.
+	 * Edits not saved yet count first. Returns the kinds of record that
+	 * changed, or null if the profile has changed.
 	 */
-	applySync(sync: TaskSyncState, tasks?: Task[]): Promise<void> {
-		if (tasks) this.tasks = tasks;
-		this.sync = sync;
-		return this.#write();
+	merge(profile: string, records: SyncRecord[]): Set<string> | null {
+		if (profile !== this.profile) return null;
+		writeTasks(this.data.replica, $state.snapshot(this.tasks));
+		const changed = this.data.replica.merge(records);
+		if (changed.has(TASK)) this.#show();
+		return changed;
 	}
 
-	/** Empties the list and forgets the account (signing out: the tasks are the account's). */
-	clear(): Promise<void> {
-		return this.applySync(emptySync(null), []);
+	/** Saves the profile's data as it is. */
+	persist(): Promise<void> {
+		if (this.profile === null) return Promise.resolve();
+		reportLinkedEvents($state.snapshot(this.tasks));
+		return saveProfile(this.profile, this.data);
 	}
 
-	/** Loads the saved tasks and starts following calendar events and pomodoros. Returns a stop function. */
+	/** Switches to a profile and shows its data. */
+	async use(profile: string) {
+		if (profile !== (await invoke<string>("profile_get"))) await invoke("profile_set", { name: profile });
+		const data = await loadProfile(profile);
+		const counts = await countPomodoros(profile);
+		this.profile = profile;
+		this.data = data;
+		this.#counts = counts;
+		this.tasks = readTasks(data.replica, counts);
+		await this.persist();
+	}
+
+	/** Loads the profile in use and starts following calendar events and pomodoros. Returns a stop function. */
 	start(): () => void {
 		const stops: (() => void)[] = [];
 		let stopped = false;
 		(async () => {
-			await this.#load();
+			await this.use(await invoke<string>("profile_get"));
+			this.#loaded();
 			stops.push(
 				$effect.root(() => {
 					// Tell the timer which task pomodoros count toward (also used for history).
@@ -105,13 +169,13 @@ class TaskStore {
 			// Listen before the first pull so no queued calendar change is missed.
 			for (const stop of await Promise.all([
 				listen("calendar-tasks-pending", () => this.#pullCalendarChanges()),
-				listen<PomodoroCompleted>("pomodoro-completed", (event) => this.#credit(event.payload)),
+				listen("pomodoro-completed", () => this.#recount()),
+				listen("history-changed", () => this.#recount()),
 			])) {
 				if (stopped) stop();
 				else stops.push(stop);
 			}
 			if (stopped) return;
-			reportLinkedEvents(this.tasks);
 			await this.#pullCalendarChanges();
 		})().catch(console.error);
 
@@ -121,34 +185,31 @@ class TaskStore {
 		};
 	}
 
-	async #load() {
-		try {
-			const file = parseSaveFile(await invoke<string>("load_tasks"));
-			this.tasks = file.tasks;
-			this.sync = file.sync;
-		} catch (error) {
-			console.error(error);
-		}
-		this.#savedIds = new Set(this.tasks.map((t) => t.id));
-		this.#loaded();
+	/** Shows the list the records describe, if it differs from what's shown. */
+	#show() {
+		const next = readTasks(this.data.replica, this.#counts);
+		if (stable(next) !== stable($state.snapshot(this.tasks))) this.tasks = next;
 	}
 
-	#write(): Promise<void> {
-		const tasks = $state.snapshot(this.tasks);
-		const file: SaveFile = { tasks, sync: this.sync };
-		this.#savedIds = new Set(tasks.map((t) => t.id));
-		reportLinkedEvents(tasks);
-		const written = this.#writes.then(() => invoke<void>("save_data", { data: JSON.stringify(file) }));
-		this.#writes = written.catch(console.error);
-		return written;
+	#changedHere(): Promise<void> {
+		const saved = this.persist();
+		this.onLocalChange?.();
+		return saved;
 	}
 
-	/** Counts a finished pomodoro toward the task it ran for. */
-	#credit(completed: PomodoroCompleted) {
-		const task = this.tasks.find((t) => t.id === completed.taskId);
-		if (!task) return;
-		task.completedPomodoros++;
-		this.save();
+	/** Recounts pomodoros from history and shows the list again. */
+	refresh(): Promise<void> {
+		return this.#recount();
+	}
+
+	/** Pomodoro counts come from history: recount when it changes. */
+	async #recount() {
+		const profile = this.profile;
+		if (profile === null) return;
+		const counts = await countPomodoros(profile);
+		if (profile !== this.profile) return;
+		this.#counts = counts;
+		this.#show();
 	}
 
 	/** Applies changes the Rust side queued from Google Calendar. */
@@ -160,15 +221,20 @@ class TaskStore {
 			console.error(error);
 			return;
 		}
-		if (changes.length === 0) return;
+		if (changes.length === 0 || this.profile === null) return;
 
-		changes.forEach((change, i) => {
-			const task = this.tasks.find((t) => t.calendarEventId === change.eventId);
+		const replica = this.data.replica;
+		writeTasks(replica, $state.snapshot(this.tasks)); // edits not saved yet count first
+		const forEvent = (eventId: string) =>
+			replica.all(TASK).find((r) => r.fields.calendarEventId?.v === eventId && r.fields.deleted?.v !== true);
+		for (const change of changes) {
+			const record = forEvent(change.eventId);
 			switch (change.kind) {
-				case "created":
-					if (task) return;
-					this.tasks.push({
-						id: newTaskId() + i,
+				case "created": {
+					// Made before (maybe on another device, maybe deleted since): leave it.
+					if (replica.all(TASK).some((r) => r.fields.calendarEventId?.v === change.eventId)) break;
+					addCalendarTask(replica, {
+						id: calendarTaskId(change.eventId),
 						name: change.name,
 						description: change.notes,
 						estimatedPomodoros: estimateFromRemaining(change.start, change.end),
@@ -179,19 +245,25 @@ class TaskStore {
 						calendarEventUrl: change.url ?? undefined,
 					});
 					break;
-				case "renamed":
-					if (!task) return;
+				}
+				case "renamed": {
+					if (!record) break;
+					const name = record.fields.name?.v;
+					const linkedName = record.fields.calendarEventName?.v ?? name;
 					// Keep names the user changed themselves.
-					if (task.name === (task.calendarEventName ?? task.name)) task.name = change.name;
-					task.calendarEventName = change.name;
+					replica.set(TASK, record.id, {
+						...(name === linkedName ? { name: change.name } : {}),
+						calendarEventName: change.name,
+					});
 					break;
+				}
 				case "deleted":
-					if (!task) return;
-					this.tasks = this.tasks.filter((t) => t !== task);
+					if (record) replica.set(TASK, record.id, { deleted: true });
 					break;
 			}
-		});
-		this.save();
+		}
+		this.#show();
+		await this.#changedHere();
 	}
 }
 
