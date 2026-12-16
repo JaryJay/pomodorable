@@ -61,6 +61,9 @@ export function fromRow(row: TaskRow): Task {
 }
 
 /** A row's content (all but its position) as a string, the same however it was made. */
+/** The pomodoro count in a snapshot's content (see rowKey). */
+const pomodorosIn = (content: string): number => JSON.parse(content)[4];
+
 export function rowKey(row: TaskRow): string {
 	return JSON.stringify([
 		Number(row.id),
@@ -230,6 +233,14 @@ export function mergeRemote(
 		if (localContent !== remote.content && !editedHere) {
 			local.task = fromRow(row);
 			changed = true;
+		} else if (editedHere && known && remote.content !== known.content) {
+			// Changed on both. Pomodoros done on each count: add the server's
+			// new ones to this device's version, which then uploads.
+			const theirs = row.completed_pomodoros - pomodorosIn(known.content);
+			if (theirs !== 0) {
+				local.task = { ...local.task, completedPomodoros: local.task.completedPomodoros + theirs };
+				changed = true;
+			}
 		}
 		const movedHere = known !== undefined && known.position !== local.position;
 		if (!movedHere) local.position = remote.position;
