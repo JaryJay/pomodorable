@@ -381,6 +381,22 @@ async function applyTimer(data: Json) {
 	timerOnServer = stable(await invoke<Json>("timer_get_synced"));
 }
 
+/**
+ * Another device changed the timer: take the server's timer, not the one in
+ * the announcement. When two devices change it at once, each hears of the
+ * other's change, and only the server knows which came last. (This waits
+ * behind any upload of ours, so it sees the result.)
+ */
+function followServerTimer() {
+	return timerQueue(async () => {
+		const { data, error } = await supabase.from("timer_state").select("data, device_id").maybeSingle();
+		if (error) throw error;
+		if (!data) return;
+		if (data.device_id === DEVICE_ID) timerOnServer = stable(data.data); // ours won
+		else await applyTimer(data.data);
+	});
+}
+
 /** On sign-in: whichever timer changed last wins. */
 function downloadTimer() {
 	return timerQueue(async () => {
@@ -459,8 +475,7 @@ function subscribe(userId: string): () => void {
 		})
 		.on("postgres_changes", { event: "*", schema: "public", table: "timer_state", filter }, (payload) => {
 			const row = payload.new as Partial<Tables<"timer_state">>;
-			const data = row.data;
-			if (data && row.device_id !== DEVICE_ID) timerQueue(() => applyTimer(data)).catch(failed);
+			if (row.device_id && row.device_id !== DEVICE_ID) followServerTimer().catch(failed);
 		})
 		.subscribe((status) => {
 			// After a dropped connection, catch up on anything missed.
