@@ -26,6 +26,11 @@ export class History {
 		return true;
 	}
 
+	clear() {
+		this.undoStack = [];
+		this.redoStack = [];
+	}
+
 	/** Returns false if there was nothing to redo. */
 	redo(): boolean {
 		const entry = this.redoStack.pop();

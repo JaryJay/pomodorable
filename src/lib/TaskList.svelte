@@ -23,6 +23,13 @@
 
     onMount(() => taskStore.start());
 
+    // Switching lists (signing in or out): undo can't reach back into the other one.
+    $effect(() => {
+        void taskStore.profile;
+        history.clear();
+        recentlyRemoved = null;
+    });
+
     const save = () => taskStore.save();
 
     // --- Editing helpers. They find tasks by ID, so undo still works after
