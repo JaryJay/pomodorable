@@ -395,3 +395,19 @@ describe("ties between equal stamps", () => {
 		expect(wins({ v: a, t }, { v: b, t })).toBe(false);
 	});
 });
+
+describe("the clock", () => {
+	test("doesn't follow a stamp from a clock set years ahead", () => {
+		const clock = new Clock("a", () => 1_000);
+		clock.observe(`${"4".padStart(15, "0")}000000000:000000:wrong`);
+		expect(clock.next()).toBe(`${"1000".padStart(15, "0")}:000000:a`);
+	});
+
+	test("moves to the next millisecond when the counter is full", () => {
+		const clock = new Clock("a", () => 1_000);
+		clock.observe(`${"1000".padStart(15, "0")}:999998:b`);
+		const stamps = [clock.next(), clock.next()];
+		expect(stamps).toEqual([`${"1000".padStart(15, "0")}:999999:a`, `${"1001".padStart(15, "0")}:000000:a`]);
+		expect(stamps[1] > stamps[0]).toBe(true);
+	});
+});
