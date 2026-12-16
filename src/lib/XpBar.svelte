@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { rewards } from "./rewards.svelte";
+	import MaterialSymbolsPaidOutlineRounded from "~icons/material-symbols/paid-outline-rounded";
 
 	const wallet = $derived(rewards.wallet);
 	/** How far through the current level, 0–1. */
@@ -23,5 +24,8 @@
 	>
 		<div class="h-full rounded-full bg-white/80 transition-[width] duration-700" style="width: {progress * 100}%"></div>
 	</div>
-	<span>{wallet?.coins ?? 0} coins</span>
+	<span class="flex items-center gap-0.5">
+		{wallet?.coins ?? 0}
+		<MaterialSymbolsPaidOutlineRounded class="text-sm" role="img" aria-label="coins" />
+	</span>
 </div>

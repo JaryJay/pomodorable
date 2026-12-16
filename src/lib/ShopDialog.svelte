@@ -8,6 +8,7 @@
 	import { settings } from "./appSettings.svelte";
 	import { buy, catalog, loadShop, refreshWallet, owns, rewards, shop, type ItemKind, type ShopItem } from "./rewards.svelte";
 	import XpBar from "./XpBar.svelte";
+	import MaterialSymbolsPaidOutlineRounded from "~icons/material-symbols/paid-outline-rounded";
 	import { account } from "./sync/account.svelte";
 
 	let { open = $bindable(false) }: { open?: boolean } = $props();
@@ -155,6 +156,7 @@
 										>
 											{#if !account.user || coins < price}<MaterialSymbolsLockOutline />{/if}
 											{price}
+											<MaterialSymbolsPaidOutlineRounded class="text-sm" aria-hidden="true" />
 										</button>
 									{/if}
 								</div>
