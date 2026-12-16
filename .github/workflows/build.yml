@@ -1,14 +1,13 @@
-# Checks and builds the app for macOS and Windows on every push to main and
-# every pull request, keeping the installers as downloadable artifacts. A tag
-# like v0.2.0 also makes a draft release with them attached, to publish by hand.
+# Checks and builds the app for macOS and Windows when a version is tagged
+# (v0.2.0, say), and makes a draft release with the installers attached, to
+# publish by hand. It can also be run by hand from the Actions tab, which just
+# builds (the installers are kept as artifacts).
 
 name: Build
 
 on:
   push:
-    branches: [main]
     tags: ["v*"]
-  pull_request:
   workflow_dispatch:
 
 concurrency:
