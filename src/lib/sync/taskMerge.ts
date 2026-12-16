@@ -107,10 +107,19 @@ export function appendToAccount(tasks: Task[], rows: TaskRow[]): { tasks: Task[]
 	const snapshot: Snapshot = Object.fromEntries(
 		live.map((r) => [r.id, { content: rowKey(r), position: r.position }]),
 	);
-	const ids = new Set(live.map((r) => r.id));
-	const events = new Set(live.map((r) => r.calendar_event_id).filter(Boolean));
-	const local = tasks.filter((t) => !ids.has(t.id) && !(t.calendarEventId && events.has(t.calendarEventId)));
-	return { tasks: [...live.map(fromRow), ...local], snapshot };
+	const account = live.map(fromRow);
+	const ids = new Set(account.map((t) => t.id));
+	const byEvent = new Map(account.filter((t) => t.calendarEventId).map((t) => [t.calendarEventId!, t]));
+	const local: Task[] = [];
+	for (const task of tasks) {
+		if (ids.has(task.id)) continue;
+		const same = task.calendarEventId ? byEvent.get(task.calendarEventId) : undefined;
+		// The account already has this calendar event's task: add the pomodoros
+		// done here to it (this differs from the snapshot, so it uploads).
+		if (same) same.completedPomodoros += task.completedPomodoros;
+		else local.push(task);
+	}
+	return { tasks: [...account, ...local], snapshot };
 }
 
 /**
