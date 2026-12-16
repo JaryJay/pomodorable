@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { User } from "@supabase/supabase-js";
-import { supabase } from "./supabase";
+import { isAuthRetryableFetchError, type User } from "@supabase/supabase-js";
+import { STORAGE_KEY, supabase } from "./supabase";
 
 /**
  * The Pomodorable account. Signing in is optional: without it everything stays
@@ -36,16 +36,36 @@ function setUser(user: User | null) {
 		: null;
 }
 
+/** The user of the session saved on this device, if any, however old. */
+function savedUser(): User | null {
+	try {
+		return JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "null")?.user ?? null;
+	} catch {
+		return null;
+	}
+}
+
 /** Loads the saved session and follows sign-ins and sign-outs. Returns a function that stops. */
 export function watchAccount(): () => void {
 	supabase.auth
 		.getSession()
-		.then(({ data }) => setUser(data.session?.user ?? null))
+		.then(({ data, error }) => {
+			// Offline with an expired session, it can't be refreshed yet, but it
+			// isn't over: it's refreshed once the network is back (or, if the
+			// account turns it down then, signed out).
+			if (!data.session && error && isAuthRetryableFetchError(error)) setUser(savedUser());
+			else setUser(data.session?.user ?? null);
+		})
 		.catch((e) => {
 			console.error(e);
-			setUser(null);
+			setUser(savedUser());
 		});
-	const { data } = supabase.auth.onAuthStateChange((_event, session) => setUser(session?.user ?? null));
+	const { data } = supabase.auth.onAuthStateChange((event, session) => {
+		// The first event repeats getSession's answer, without telling a
+		// network failure from no session: getSession's is the one to go by.
+		if (event === "INITIAL_SESSION") return;
+		setUser(session?.user ?? null);
+	});
 	return () => data.subscription.unsubscribe();
 }
 
