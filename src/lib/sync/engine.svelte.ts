@@ -50,22 +50,40 @@ function sharedSettings(): Record<string, Value> {
 }
 
 /**
- * Records the device's settings and timer in the profile's records. The first
- * time, as old as can be: the account's own win over what a device happened
- * to have. Returns whether anything changed.
+ * Records a device-wide record in the profile. The first time, as old as can
+ * be: the account's own win over what a device happened to have. Returns
+ * whether it changed.
  */
-async function recordDeviceState(): Promise<boolean> {
+function put(kind: string, values: Record<string, Value>): boolean {
 	const replica = taskStore.data.replica;
-	const timerStamp = () => replica.get(TIMER, TIMER)?.fields.state?.t;
-	const before = timerStamp();
+	return replica.get(kind, kind) ? replica.set(kind, kind, values) : replica.seed(kind, kind, values);
+}
+
+/** Records the device's synced settings. */
+function recordSettings(): boolean {
+	return put(SETTINGS, sharedSettings());
+}
+
+/**
+ * Records the device's timer. Signed in, only right after taking in the
+ * account's changes: a device's timer can change by itself (restored at
+ * launch, or a phase ending after sleep), from a state other devices have
+ * long moved on from, and recording that as new would undo what they did.
+ */
+async function recordTimer(): Promise<boolean> {
+	const replica = taskStore.data.replica;
+	const stamp = () => replica.get(TIMER, TIMER)?.fields.state?.t;
+	const before = stamp();
 	const timer = await invoke<Value>("timer_get_synced");
-	const put = (kind: string, values: Record<string, Value>) =>
-		replica.get(kind, kind) ? replica.set(kind, kind, values) : replica.seed(kind, kind, values);
-	const settingsChanged = put(SETTINGS, sharedSettings());
 	// If another device's timer arrived while this one's was being read, this
 	// device is about to take it: recording the old one now would undo it.
-	const timerChanged = !applyingTimer && timerStamp() === before && put(TIMER, { state: timer });
-	return settingsChanged || timerChanged;
+	return !applyingTimer && stamp() === before && put(TIMER, { state: timer });
+}
+
+/** Whether the device's timer differs from the one recorded. */
+async function timerChangedHere(): Promise<boolean> {
+	const recorded = taskStore.data.replica.value(TIMER, TIMER, "state");
+	return stable(recorded ?? null) !== stable(await invoke<Value>("timer_get_synced"));
 }
 
 /** Set while a timer from another device is being applied here. */
@@ -135,7 +153,7 @@ async function syncOnce() {
 
 	// Edits not saved yet count first.
 	await taskStore.save();
-	if (await recordDeviceState()) await taskStore.persist();
+	if (recordSettings()) await taskStore.persist();
 
 	const { records, token } = data.replica.outbox();
 	if (records.length) {
@@ -168,6 +186,8 @@ async function syncOnce() {
 	// Only now, with the account's data all here, can what was made signed
 	// out be told apart from what the account has already.
 	if (await addSignedOutData(profile)) again = true;
+	// The timer, now that this device has the account's latest.
+	if (await recordTimer()) again = true;
 	await taskStore.persist();
 	if (pushFailed) throw pushFailed;
 }
@@ -398,14 +418,9 @@ export function startSync(): () => void {
 			// Settings changed here: record them (signed in or not), and send them.
 			$effect(() => {
 				sharedSettings(); // track every synced setting
-				if (taskStore.profile === null) return;
-				recordDeviceState()
-					.then((changed) => {
-						if (!changed) return;
-						taskStore.persist();
-						syncSoon();
-					})
-					.catch(console.error);
+				if (taskStore.profile === null || !recordSettings()) return;
+				taskStore.persist();
+				syncSoon();
 			});
 		}),
 	);
@@ -413,15 +428,14 @@ export function startSync(): () => void {
 	taskStore.onLocalChange = () => syncSoon();
 	const listening = (unlisten: Promise<() => void>) => unlisten.then((stop) => stops.push(stop));
 	listening(
-		listen("timer-state", () => {
+		listen("timer-state", async () => {
 			if (taskStore.profile === null) return;
-			recordDeviceState()
-				.then((changed) => {
-					if (!changed) return;
-					taskStore.persist();
-					syncSoon(0);
-				})
-				.catch(console.error);
+			if (taskStore.profile !== LOCAL) {
+				// Recorded by the sync, after it's taken in the account's changes.
+				if (await timerChangedHere()) syncSoon(0);
+			} else if (await recordTimer()) {
+				taskStore.persist();
+			}
 		}),
 	);
 	listening(listen("pomodoro-completed", () => syncSoon(0)));
