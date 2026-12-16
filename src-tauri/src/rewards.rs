@@ -7,11 +7,14 @@ use std::{fs, path::PathBuf};
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter};
 
-use crate::history::{self, HistoryEntry};
+use crate::{
+    history::{self, HistoryEntry},
+    profile,
+};
 
-const PURCHASES_FILE: &str = "purchases.json";
+pub const PURCHASES_FILE: &str = "purchases.json";
 /// Most XP one pomodoro can earn, so a forgotten overtime timer can't farm it.
 pub const MAX_XP_PER_POMODORO: i64 = 180;
 
@@ -72,14 +75,13 @@ fn wallet_from(history: &[HistoryEntry], purchases: &[Purchase]) -> Wallet {
     }
 }
 
-fn purchases_path(app: &AppHandle) -> Option<PathBuf> {
-    let dir = app.path().app_data_dir().ok()?;
-    fs::create_dir_all(&dir).ok()?;
-    Some(dir.join(PURCHASES_FILE))
+fn purchases_path(app: &AppHandle, profile: Option<&str>) -> Result<PathBuf, String> {
+    Ok(profile::dir(app, profile)?.join(PURCHASES_FILE))
 }
 
 fn load_purchases(app: &AppHandle) -> Vec<Purchase> {
-    purchases_path(app)
+    purchases_path(app, None)
+        .ok()
         .and_then(|p| fs::read_to_string(p).ok())
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_default()
@@ -87,28 +89,20 @@ fn load_purchases(app: &AppHandle) -> Vec<Purchase> {
 
 #[tauri::command]
 pub fn get_wallet(app: AppHandle) -> Wallet {
-    wallet_from(&history::get_history(app.clone()), &load_purchases(&app))
+    wallet_from(&history::get_history(app.clone(), None), &load_purchases(&app))
 }
 
-/// Buys an item if it isn't owned yet and there are enough coins.
+/// Replaces a profile's purchases with the account's: the account decides
+/// what's owned. If that's the profile in use, tells the app ("wallet-changed").
 #[tauri::command]
-pub fn buy_item(app: AppHandle, item_id: String, price: i64) -> Result<Wallet, String> {
-    if price < 0 {
-        return Err("Invalid price".into());
-    }
-    let mut purchases = load_purchases(&app);
-    let wallet = wallet_from(&history::get_history(app.clone()), &purchases);
-    if wallet.owned.contains(&item_id) {
-        return Err("You already own this.".into());
-    }
-    if wallet.coins < price {
-        return Err(format!("Not enough coins: {} more needed.", price - wallet.coins));
-    }
-    purchases.push(Purchase { item_id, price, purchased_at: Utc::now() });
-    let path = purchases_path(&app).ok_or("No place to save purchases")?;
+pub fn set_purchases(app: AppHandle, profile: String, purchases: Vec<Purchase>) -> Result<(), String> {
+    let path = purchases_path(&app, Some(&profile))?;
     let json = serde_json::to_string_pretty(&purchases).map_err(|e| e.to_string())?;
-    fs::write(path, json).map_err(|e| e.to_string())?;
-    Ok(wallet_from(&history::get_history(app), &purchases))
+    profile::write_atomic(&path, json.as_bytes())?;
+    if profile == profile::current() {
+        let _ = app.emit("wallet-changed", &get_wallet(app.clone()));
+    }
+    Ok(())
 }
 
 #[cfg(test)]

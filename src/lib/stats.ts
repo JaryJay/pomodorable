@@ -2,8 +2,12 @@ import { invoke } from "@tauri-apps/api/core";
 
 /** A finished pomodoro, as logged by the Rust side (src-tauri/src/history.rs). */
 export interface HistoryEntry {
+	/** The pomodoro's id (made up from completedAt for old entries). */
+	id: string;
+	startedAt?: string | null;
 	completedAt: string;
 	durationMs: number;
+	overtimeMs?: number;
 	taskId: number | null;
 	taskName: string | null;
 }
@@ -31,7 +35,8 @@ export interface Stats {
 	allTimePomodoros: number;
 }
 
-export const getHistory = () => invoke<HistoryEntry[]>("get_history");
+/** The pomodoros of the profile in use, or of the one named. */
+export const getHistory = (profile?: string) => invoke<HistoryEntry[]>("get_history", { profile });
 
 const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
 const dayKey = (d: Date) => `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;

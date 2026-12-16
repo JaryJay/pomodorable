@@ -8,6 +8,7 @@
 	import { settings } from "./appSettings.svelte";
 	import { buy, catalog, refreshWallet, owns, rewards, type ItemKind, type ShopItem } from "./rewards.svelte";
 	import XpBar from "./XpBar.svelte";
+	import { account } from "./sync/account.svelte";
 
 	let { open = $bindable(false) }: { open?: boolean } = $props();
 
@@ -71,6 +72,13 @@
 				</p>
 			</div>
 
+			{#if account.user === null}
+				<p class="rounded-xs bg-black/20 px-3 py-2 text-sm">
+					Sign in (Settings → Account) to buy things: what you own stays with your account, on all
+					your devices. You earn XP either way.
+				</p>
+			{/if}
+
 			{#if error}
 				<p role="alert" class="rounded-xs bg-red-500/30 px-3 py-2 text-sm">{error}</p>
 			{/if}
@@ -116,11 +124,15 @@
 									{:else}
 										<button
 											onclick={() => purchase(item)}
-											disabled={coins < item.price || buying !== null}
-											title={coins < item.price ? `${item.price - coins} more coins needed` : `Buy for ${item.price} coins`}
+											disabled={!account.user || coins < item.price || buying !== null}
+											title={!account.user
+												? "Sign in to buy"
+												: coins < item.price
+													? `${item.price - coins} more coins needed`
+													: `Buy for ${item.price} coins`}
 											class="flex items-center gap-0.5 rounded-xs bg-white/90 px-2 py-0.5 text-xs font-semibold text-accent-900 hover:bg-white disabled:bg-white/20 disabled:text-white/70 disabled:font-normal transition-all"
 										>
-											{#if coins < item.price}<MaterialSymbolsLockOutline />{/if}
+											{#if !account.user || coins < item.price}<MaterialSymbolsLockOutline />{/if}
 											{item.price}
 										</button>
 									{/if}

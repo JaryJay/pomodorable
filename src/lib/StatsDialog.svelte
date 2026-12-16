@@ -15,11 +15,11 @@
 	$effect(() => {
 		if (!open) return;
 		getHistory().then((h) => (history = h)).catch(console.error);
-		const unlisten = listen("pomodoro-completed", () =>
-			getHistory().then((h) => (history = h)).catch(console.error),
-		);
+		const reload = () => getHistory().then((h) => (history = h)).catch(console.error);
+		// Finished here, or arrived from another device.
+		const unlisten = [listen("pomodoro-completed", reload), listen("history-changed", reload)];
 		return () => {
-			unlisten.then((stop) => stop());
+			unlisten.forEach((u) => u.then((stop) => stop()));
 		};
 	});
 

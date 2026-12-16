@@ -3,6 +3,7 @@
 	import MaterialSymbolsClose from "~icons/material-symbols/close";
 	import GoogleCalendarSettings from "./GoogleCalendarSettings.svelte";
 	import DiscordSettings from "./DiscordSettings.svelte";
+	import AccountSettings from "./AccountSettings.svelte";
 	import TimerSettings from "./TimerSettings.svelte";
 	import UpdateSettings from "./UpdateSettings.svelte";
 
@@ -24,6 +25,8 @@
 					<MaterialSymbolsClose class="text-lg opacity-60 hover:opacity-100 transition-all" />
 				</Dialog.Close>
 			</div>
+			<AccountSettings />
+			<hr class="border-white/20" />
 			<TimerSettings />
 			<hr class="border-white/20" />
 			<GoogleCalendarSettings />

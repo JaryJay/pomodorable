@@ -1,11 +1,7 @@
 // Prevents additional console window on Windows in release, DO NOT REMOVE!!
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use std::{
-    fs::{self, File},
-    io::Write,
-    path::PathBuf,
-};
+use std::{fs, path::PathBuf};
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
@@ -16,6 +12,7 @@ mod calendar_watch;
 mod discord;
 mod google;
 mod history;
+mod profile;
 mod rewards;
 mod rich_text;
 mod timer;
@@ -39,16 +36,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .manage(calendar_watch::CalendarQueue::default())
         .manage(updates::UpdateCache::default())
         .invoke_handler(tauri::generate_handler![
-            load_tasks,
-            save_data,
-            update_savefile_path,
+            take_legacy_tasks,
+            profile::profile_get,
+            profile::profile_set,
+            profile::profile_remove,
+            profile::load_records,
+            profile::save_records,
             google_status,
             google_connect,
             google_disconnect,
+            account_google_id_token,
             take_calendar_changes,
             history::get_history,
+            history::history_merge,
+            rewards::set_purchases,
+            timer::timer_get_synced,
+            timer::timer_apply_synced,
             rewards::get_wallet,
-            rewards::buy_item,
             timer::timer_get,
             updates::check_for_update,
             updates::open_update,
@@ -64,6 +68,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             set_linked_calendar_events
         ])
         .setup(|app| {
+            profile::init(app.handle(), legacy_account(app.handle()));
             app.manage(discord::Discord::start());
             timer::install_sounds(app.handle());
             app.manage(timer::Timer::load(app.handle()));
@@ -113,41 +118,27 @@ fn resolve_save_path(app_handle: &tauri::AppHandle) -> Result<PathBuf, String> {
     }
 }
 
+/// The task file from before profiles (see profile.rs), for the app to turn
+/// into records in the profile in use (the account it was synced with, or
+/// "local"). Handed over once: it's then renamed to save.md.old, so no other
+/// profile ever takes it in.
 #[tauri::command]
-fn load_tasks(app_handle: tauri::AppHandle) -> Result<String, String> {
-    let save_path = resolve_save_path(&app_handle)?;
-    // If the save.md does not exist, create it
-    if !save_path.exists() {
-        if let Some(parent) = save_path.parent() {
-            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-        }
-        fs::write(&save_path, b"[]").map_err(|e| e.to_string())?;
-    }
-    fs::read_to_string(save_path).map_err(|e| e.to_string())
+fn take_legacy_tasks(app_handle: tauri::AppHandle) -> Result<Option<String>, String> {
+    let path = resolve_save_path(&app_handle)?;
+    let Ok(text) = fs::read_to_string(&path) else {
+        return Ok(None);
+    };
+    let mut old = path.clone().into_os_string();
+    old.push(".old");
+    fs::rename(&path, old).map_err(|e| e.to_string())?;
+    Ok(Some(text))
 }
 
-#[tauri::command]
-fn save_data(app_handle: tauri::AppHandle, data: String) -> Result<(), String> {
-    let save_path = resolve_save_path(&app_handle)?;
-    fs::write(save_path, data).map_err(|_| "Could not write to savefile!".to_string())
-}
-
-#[tauri::command]
-fn update_savefile_path(app_handle: tauri::AppHandle, new_path: String) -> Result<(), String> {
-    let mut path = app_handle
-        .path()
-        .app_config_dir()
-        .unwrap_or_default();
-    path.push("savefile.txt");
-    let mut file = match File::create(&path) {
-        Ok(s) => s,
-        Err(_) => return Err("Could not create file".into()),
-    };
-    match file.write_all(new_path.as_bytes()) {
-        Ok(_) => (),
-        Err(_) => return Err("Could not write to file".into()),
-    };
-    Ok(())
+/// The account the old task file was synced with, if any.
+fn legacy_account(app_handle: &tauri::AppHandle) -> Option<String> {
+    let text = fs::read_to_string(resolve_save_path(app_handle).ok()?).ok()?;
+    let data: serde_json::Value = serde_json::from_str(&text).ok()?;
+    data.get("sync")?.get("userId")?.as_str().map(str::to_string)
 }
 
 fn default_savepath(app_handle: &tauri::AppHandle) -> PathBuf {
@@ -203,6 +194,13 @@ fn google_status(app_handle: AppHandle) -> google::GoogleStatus {
 #[tauri::command]
 async fn google_connect(app_handle: AppHandle) -> Result<(), String> {
     google::connect(&app_handle).await
+}
+
+/// Signs in with Google for a Pomodorable account; returns the ID token to trade
+/// for an account session (see src/lib/sync/account.svelte.ts).
+#[tauri::command]
+async fn account_google_id_token(app_handle: AppHandle) -> Result<String, String> {
+    google::sign_in_id_token(&app_handle).await
 }
 
 #[tauri::command]

@@ -54,6 +54,11 @@ pub struct TimerConfig {
     /// When a pomodoro's time is up, keep counting (overtime) until "Take break".
     #[serde(default)]
     pub allow_overtime: bool,
+    /// The most overtime a pomodoro can run before it ends by itself, as it
+    /// would without overtime: the alarm plays, and the break starts only if
+    /// auto-start says so. None: twice the pomodoro.
+    #[serde(default)]
+    pub max_overtime_minutes: Option<f64>,
 }
 
 fn default_volume() -> f64 {
@@ -77,11 +82,23 @@ impl Default for TimerConfig {
             show_in_menu_bar: true,
             discord_presence: false,
             allow_overtime: false,
+            max_overtime_minutes: None,
         }
     }
 }
 
+/// Overtime can't be set longer than this: with the longest pomodoro, it stays
+/// within a day, the most the account keeps for one pomodoro.
+const MAX_OVERTIME_MINUTES: f64 = 20.0 * 60.0;
+
 impl TimerConfig {
+    /// The most overtime a pomodoro runs: the setting (twice the pomodoro if
+    /// unset), from a minute up to MAX_OVERTIME_MINUTES.
+    fn max_overtime_ms(&self) -> i64 {
+        let minutes = self.max_overtime_minutes.unwrap_or(self.pomodoro_minutes * 2.0);
+        (minutes.clamp(1.0, MAX_OVERTIME_MINUTES) * 60_000.0).round() as i64
+    }
+
     fn duration_ms(&self, phase: Phase) -> i64 {
         let minutes = match phase {
             Phase::Pomodoro => self.pomodoro_minutes,
@@ -93,7 +110,7 @@ impl TimerConfig {
 }
 
 /// The task pomodoros currently count toward.
-#[derive(Serialize, Deserialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct CurrentTask {
     pub id: i64,
@@ -120,6 +137,26 @@ struct TimerState {
     /// Whether this pomodoro's "time's up" was already announced (it's in overtime).
     #[serde(default)]
     overtime_notified: bool,
+    /// The current pomodoro's id, made when it starts and shared with other
+    /// devices through sync, so a pomodoro they both finish is counted once.
+    #[serde(default)]
+    pomodoro_id: Option<String>,
+}
+
+/// The part of the timer that's the same on all of a user's devices (synced
+/// through the account; see src/lib/sync/timer.ts). Settings sync separately
+/// and each device picks its own current task.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncedTimer {
+    phase: Phase,
+    pomodoro_number: u32,
+    ends_at: Option<DateTime<Utc>>,
+    remaining_ms: i64,
+    started_at: Option<DateTime<Utc>>,
+    overtime_notified: bool,
+    pomodoro_id: Option<String>,
+    break_from: Option<CurrentTask>,
 }
 
 impl TimerState {
@@ -134,7 +171,39 @@ impl TimerState {
             break_from: None,
             started_at: None,
             overtime_notified: false,
+            pomodoro_id: None,
         }
+    }
+
+    fn synced(&self) -> SyncedTimer {
+        SyncedTimer {
+            phase: self.phase,
+            pomodoro_number: self.pomodoro_number,
+            ends_at: self.ends_at,
+            remaining_ms: self.remaining_ms,
+            started_at: self.started_at,
+            overtime_notified: self.overtime_notified,
+            pomodoro_id: self.pomodoro_id.clone(),
+            break_from: self.break_from.clone(),
+        }
+    }
+
+    fn apply_synced(&mut self, s: SyncedTimer) {
+        self.phase = s.phase;
+        self.pomodoro_number = s.pomodoro_number;
+        self.ends_at = s.ends_at;
+        self.remaining_ms = s.remaining_ms;
+        self.started_at = s.started_at;
+        self.overtime_notified = s.overtime_notified;
+        self.pomodoro_id = s.pomodoro_id;
+        self.break_from = s.break_from;
+    }
+
+    /// The current pomodoro's id, made the first time it's needed.
+    fn pomodoro_id(&mut self) -> String {
+        self.pomodoro_id
+            .get_or_insert_with(|| uuid::Uuid::new_v4().to_string())
+            .clone()
     }
 
     fn running(&self) -> bool {
@@ -159,22 +228,27 @@ impl TimerState {
         self.phase == Phase::Pomodoro && self.config.allow_overtime
     }
 
-    /// How far past its end the pomodoro is (0 if it isn't). Measured from the
-    /// end itself, so turning the setting off mid-overtime still credits it.
+    /// How far past its end the pomodoro is (0 if it isn't), up to the most
+    /// overtime allowed. Measured from the end itself, so turning the setting
+    /// off mid-overtime still credits it.
     fn overtime_ms(&self, now: DateTime<Utc>) -> i64 {
         if self.phase != Phase::Pomodoro {
             return 0;
         }
-        match self.ends_at {
+        let past = match self.ends_at {
             Some(end) => (now - end).num_milliseconds().max(0),
             None => (-self.remaining_ms).max(0),
-        }
+        };
+        past.min(self.config.max_overtime_ms())
     }
 
     fn start(&mut self, now: DateTime<Utc>) {
         if self.ends_at.is_none() {
             self.ends_at = Some(now + chrono::Duration::milliseconds(self.remaining_ms));
             self.started_at.get_or_insert(now);
+            if self.phase == Phase::Pomodoro {
+                self.pomodoro_id();
+            }
         }
     }
 
@@ -198,6 +272,10 @@ impl TimerState {
         self.remaining_ms = self.config.duration_ms(phase);
         self.ends_at = run.then(|| now + chrono::Duration::milliseconds(self.remaining_ms));
         self.started_at = run.then_some(now);
+        self.pomodoro_id = None;
+        if phase == Phase::Pomodoro && run {
+            self.pomodoro_id();
+        }
         self.overtime_notified = false;
     }
 
@@ -206,7 +284,9 @@ impl TimerState {
     fn due(&self, now: DateTime<Utc>) -> Due {
         match self.ends_at {
             Some(end) if now >= end => {
-                if !self.overtime_allowed() {
+                let over = (now - end).num_milliseconds();
+                if !self.overtime_allowed() || over >= self.config.max_overtime_ms() {
+                    // Without overtime, or at its limit: the pomodoro ends.
                     Due::Finish
                 } else if !self.overtime_notified {
                     Due::StartOvertime
@@ -413,16 +493,24 @@ impl Timer {
     }
 
     /// Shows the time left and task in the window's title bar, when it changed.
+    /// Shows the time left in the window title, when it changed.
     fn refresh_window_title(&self, app: &AppHandle) {
         let title = self.state.lock().unwrap().window_title(Utc::now());
-        let mut shown = self.window_title.lock().unwrap();
-        if shown.as_ref() == Some(&title) {
-            return;
-        }
-        if let Some(window) = app.get_webview_window("main") {
-            let _ = window.set_title(&title);
-            *shown = Some(title);
-        }
+        // Window and tray changes run on the main thread. Queue them rather
+        // than wait: the main thread may be in a command waiting on this
+        // timer's locks, and waiting on each other would freeze the app.
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            let timer = handle.state::<Timer>();
+            let mut shown = timer.window_title.lock().unwrap();
+            if shown.as_ref() == Some(&title) {
+                return;
+            }
+            if let Some(window) = handle.get_webview_window("main") {
+                let _ = window.set_title(&title);
+                *shown = Some(title);
+            }
+        });
     }
 
     /// Shows the time left next to the tray icon, when it changed.
@@ -433,16 +521,20 @@ impl Timer {
             return;
         }
         let title = self.state.lock().unwrap().menu_bar_title(Utc::now());
-        let mut shown = self.menu_bar_title.lock().unwrap();
-        if shown.as_ref() == Some(&title) {
-            return;
-        }
-        if let Some(tray) = app.tray_by_id("main") {
-            let _ = tray.set_title(title.as_deref());
-            let tooltip = title.as_deref().map_or("Pomodorable".to_string(), |t| format!("Pomodorable · {t}"));
-            let _ = tray.set_tooltip(Some(tooltip));
-            *shown = Some(title);
-        }
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            let timer = handle.state::<Timer>();
+            let mut shown = timer.menu_bar_title.lock().unwrap();
+            if shown.as_ref() == Some(&title) {
+                return;
+            }
+            if let Some(tray) = handle.tray_by_id("main") {
+                let _ = tray.set_title(title.as_deref());
+                let tooltip = title.as_deref().map_or("Pomodorable".to_string(), |t| format!("Pomodorable · {t}"));
+                let _ = tray.set_tooltip(Some(tooltip));
+                *shown = Some(title);
+            }
+        });
     }
 
     fn snapshot_of(state: &TimerState, now: DateTime<Utc>) -> TimerSnapshot {
@@ -563,7 +655,7 @@ pub fn complete_phase(app: &AppHandle, ending: Ending) {
             // Only announced overtime counts, not the moment a tick takes to notice the end.
             let overtime_ms = if state.overtime_notified { state.overtime_ms(now) } else { 0 };
             completed = Some(PomodoroCompleted {
-                id: uuid::Uuid::new_v4().to_string(),
+                id: state.pomodoro_id(),
                 task_id: state.current_task.as_ref().map(|t| t.id),
                 task_name: state.current_task.as_ref().map(|t| t.name.clone()),
                 started_at: state.started_at,
@@ -596,7 +688,9 @@ pub fn complete_phase(app: &AppHandle, ending: Ending) {
         notify(app, title, body, &sound, volume);
     }
     if let Some(completed) = completed {
-        crate::history::record(
+        // Already recorded if another device finished this same pomodoro first
+        // (its record arrived through sync): then it isn't counted again.
+        let recorded = crate::history::record(
             app,
             &crate::history::HistoryEntry {
                 id: Some(completed.id.clone()),
@@ -608,7 +702,14 @@ pub fn complete_phase(app: &AppHandle, ending: Ending) {
                 task_name: completed.task_name.clone(),
             },
         );
-        let _ = app.emit("pomodoro-completed", completed);
+        let new = recorded.unwrap_or_else(|e| {
+            // Not saved, but it was finished: still credit it.
+            eprintln!("{e}");
+            true
+        });
+        if new {
+            let _ = app.emit("pomodoro-completed", completed);
+        }
     }
 }
 
@@ -815,6 +916,22 @@ pub fn timer_get(timer: tauri::State<'_, Timer>) -> TimerSnapshot {
     timer.snapshot()
 }
 
+/// The part of the timer shared with the user's other devices.
+#[tauri::command]
+pub fn timer_get_synced(timer: tauri::State<'_, Timer>) -> SyncedTimer {
+    timer.state.lock().unwrap().synced()
+}
+
+/// Takes on the timer from another device.
+#[tauri::command]
+pub fn timer_apply_synced(app: AppHandle, timer: tauri::State<'_, Timer>, synced: SyncedTimer) {
+    if timer.state.lock().unwrap().synced() == synced {
+        return;
+    }
+    timer.update(&app, |t| t.state.apply_synced(synced));
+    timer.refresh_menu_bar(&app);
+}
+
 /// The saved timer settings, to restore the frontend's settings if its storage is empty.
 #[tauri::command]
 pub fn timer_get_config(timer: tauri::State<'_, Timer>) -> TimerConfig {
@@ -954,6 +1071,22 @@ mod tests {
     }
 
     #[test]
+    fn overtime_ends_by_itself_at_its_limit() {
+        let mut t = overtime_timer(); // 25-minute pomodoros: up to 50 minutes over
+        t.start(at(0));
+        t.overtime_notified = true;
+        assert_eq!(t.due(at(75 * 60 - 1)), Due::Nothing);
+        assert_eq!(t.due(at(75 * 60)), Due::Finish);
+        // Asleep through it: no more than the limit counts.
+        assert_eq!(t.overtime_ms(at(48 * 3600)), 50 * 60_000);
+
+        t.config.max_overtime_minutes = Some(10.0);
+        assert_eq!(t.due(at(35 * 60)), Due::Finish);
+        t.config.max_overtime_minutes = Some(1e9);
+        assert_eq!(t.config.max_overtime_ms(), 20 * 3600 * 1000, "never more than 20 hours");
+    }
+
+    #[test]
     fn breaks_never_run_over() {
         let mut t = overtime_timer();
         t.enter_phase(Phase::ShortBreak, true, at(0));
@@ -1010,6 +1143,34 @@ mod tests {
         t.enter_phase(Phase::ShortBreak, true, at(100));
         assert_eq!(t.started_at, Some(at(100)));
         assert!(!t.overtime_notified);
+    }
+
+    #[test]
+    fn a_pomodoro_keeps_one_id_until_the_next() {
+        let mut t = timer();
+        assert_eq!(t.pomodoro_id, None, "not started yet");
+        t.start(at(0));
+        let first = t.pomodoro_id.clone().expect("made on start");
+        t.pause(at(10));
+        t.start(at(20));
+        assert_eq!(t.pomodoro_id.as_ref(), Some(&first), "pausing keeps it");
+        t.enter_phase(Phase::ShortBreak, true, at(30));
+        assert_eq!(t.pomodoro_id, None, "breaks have none");
+        t.enter_phase(Phase::Pomodoro, true, at(40));
+        assert!(t.pomodoro_id.is_some() && t.pomodoro_id.as_ref() != Some(&first), "a new pomodoro, a new id");
+    }
+
+    #[test]
+    fn another_device_takes_on_the_synced_timer() {
+        let mut a = timer();
+        a.start(at(0));
+        a.current_task = Some(CurrentTask { id: 1, name: "Mine".into() });
+        let mut b = timer();
+        b.current_task = Some(CurrentTask { id: 2, name: "Theirs".into() });
+        b.apply_synced(a.synced());
+        assert_eq!(b.synced(), a.synced());
+        assert_eq!(b.remaining_ms(at(60)), a.remaining_ms(at(60)));
+        assert_eq!(b.current_task.as_ref().map(|t| t.id), Some(2), "each device keeps its own current task");
     }
 
     #[test]
