@@ -54,8 +54,9 @@ pub struct TimerConfig {
     /// When a pomodoro's time is up, keep counting (overtime) until "Take break".
     #[serde(default)]
     pub allow_overtime: bool,
-    /// The most overtime a pomodoro can run before it ends by itself, as if
-    /// "Take break" was pressed. None: twice the pomodoro.
+    /// The most overtime a pomodoro can run before it ends by itself, as it
+    /// would without overtime: the alarm plays, and the break starts only if
+    /// auto-start says so. None: twice the pomodoro.
     #[serde(default)]
     pub max_overtime_minutes: Option<f64>,
 }

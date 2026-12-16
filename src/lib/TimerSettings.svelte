@@ -85,7 +85,7 @@
 			<div>
 				<Label.Root for="max-overtime">Longest overtime</Label.Root>
 				<p class="text-sm text-white/70">
-					Then the pomodoro ends by itself, as if you'd taken a break.
+					Then the pomodoro ends with the alarm, and the break starts if auto-start is on for breaks.
 					{#if settings.maxOvertimeMinutes === null}Twice your pomodoro unless you change it.{:else}
 						<button class="underline hover:text-white" onclick={() => (settings.maxOvertimeMinutes = null)}
 							>Make it twice your pomodoro</button
