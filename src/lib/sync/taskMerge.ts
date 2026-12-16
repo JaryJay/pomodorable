@@ -5,11 +5,15 @@ import type { Task } from "../tasks";
  *
  * Each device keeps a snapshot: for every task id, the row as the server last
  * had it, as far as this device knows (its content, and its position apart).
- * A task that differs from its snapshot was changed here and gets uploaded; a
- * snapshot id with no task was deleted here. Rows from the server replace a
- * task unless its content has changes of its own still to upload (newest
- * change wins, and those are newer). Deletions win. Order is each task's
- * position: its index in the list when last saved.
+ * A task that differs from its snapshot was changed here and gets uploaded.
+ * Rows from the server replace a task unless its content has changes of its
+ * own still to upload (newest change wins, and those are newer). Deletions
+ * win. Order is each task's position: its index in the list when last saved.
+ *
+ * Deletions made here are recorded as they happen (`deleted`), never inferred
+ * from a task being missing: a list that's missing tasks (an older file, a
+ * reload at the wrong moment, a reset) then gets them back from the server
+ * instead of deleting them everywhere.
  */
 
 /** A task as stored in the `tasks` table. */
@@ -76,8 +80,12 @@ export function rowKey(row: TaskRow): string {
 	]);
 }
 
-/** What to upload: changed or new rows, and ids deleted here. */
-export function localChanges(tasks: Task[], snapshot: Snapshot): { upserts: TaskRow[]; deletes: number[] } {
+/** What to upload: changed or new rows, and the ids deleted here. */
+export function localChanges(
+	tasks: Task[],
+	snapshot: Snapshot,
+	deleted: ReadonlySet<number>,
+): { upserts: TaskRow[]; deletes: number[] } {
 	const upserts: TaskRow[] = [];
 	const present = new Set<string>();
 	tasks.forEach((task, i) => {
@@ -86,9 +94,7 @@ export function localChanges(tasks: Task[], snapshot: Snapshot): { upserts: Task
 		const known = snapshot[task.id];
 		if (known?.content !== rowKey(row) || known.position !== i) upserts.push(row);
 	});
-	const deletes = Object.keys(snapshot)
-		.filter((id) => !present.has(id))
-		.map(Number);
+	const deletes = [...deleted].filter((id) => !present.has(String(id)));
 	return { upserts, deletes };
 }
 
@@ -101,14 +107,15 @@ export function afterUpload(snapshot: Snapshot, upserts: TaskRow[], deletes: num
 }
 
 /**
- * Applies rows from the server. `complete` means these are all of the user's
- * rows (a full download), rather than a few live updates.
- * Returns the new task list and snapshot, and whether the list changed.
+ * Applies rows from the server. `deleted` are tasks deleted here whose deletion
+ * is still to upload. Returns the new task list and snapshot, and whether the
+ * list changed.
  */
 export function mergeRemote(
 	tasks: Task[],
 	snapshot: Snapshot,
 	rows: TaskRow[],
+	deleted: ReadonlySet<number> = new Set(),
 ): { tasks: Task[]; snapshot: Snapshot; changed: boolean } {
 	const next = { ...snapshot };
 	// Position of each task: its index here, or the server's for rows taken from it.
@@ -134,8 +141,8 @@ export function mergeRemote(
 
 		const remote = { content: rowKey(row), position: Number(row.position) };
 		if (!local) {
-			// New from another device, unless it was deleted here and that's still to upload.
-			if (known === undefined) {
+			// New from another device (or missing here), unless deleted here and that's still to upload.
+			if (!deleted.has(id)) {
 				entries.set(id, { task: fromRow(row), position: remote.position });
 				next[id] = remote;
 				changed = true;

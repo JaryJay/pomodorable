@@ -194,8 +194,8 @@ export async function buyForAccount(itemId: string) {
 /** How the task list lets sync read and replace it (TaskList.svelte registers). */
 export interface TaskListHandle {
 	get(): Task[];
-	/** Replaces the list with changes from other devices, and saves it locally. */
-	set(tasks: Task[]): void;
+	/** Replaces the list with changes from other devices; resolves once it's saved to disk. */
+	set(tasks: Task[]): Promise<void>;
 }
 
 let taskList: TaskListHandle | null = null;
@@ -204,11 +204,56 @@ let taskUploadTimer: ReturnType<typeof setTimeout> | undefined;
 
 export function attachTaskList(handle: TaskListHandle) {
 	taskList = handle;
+	// It was just loaded from disk, so as it stands it's saved, and it's what
+	// later saves are compared with to see what was deleted.
+	const loaded = $state.snapshot(handle.get());
+	savedTasks ??= Promise.resolve(loaded);
+	savedIds = new Set(loaded.map((t) => t.id));
 	if (account.user) downloadTasks().catch(failed);
 }
 
-/** Called after every local save: uploads the changes shortly after (coalesced). */
-export function tasksChanged() {
+/**
+ * The list as last written to disk. Uploads use this, never the list in memory:
+ * recording "the server has this task" for a task that isn't saved here yet
+ * would, after a reload or crash, leave the two out of step.
+ */
+let savedTasks: Promise<Task[]> | null = null;
+/** Ids in the list as last saved, to see which tasks each save removes. */
+let savedIds: Set<number> | null = null;
+/** Each save's removals are worked out in order. */
+let saveChain: Promise<unknown> = Promise.resolve();
+/** Set while applying other devices' changes, whose removals aren't ours to upload. */
+let applyingRemote = false;
+
+/**
+ * Tasks deleted on this device whose deletion hasn't reached the server yet.
+ * Kept for the device (not per account), so deleting while signed out counts.
+ */
+const PENDING_DELETES_KEY = "pomodorable.sync.pendingDeletes";
+const pendingDeletes = (): Set<number> => {
+	try {
+		return new Set(JSON.parse(localStorage.getItem(PENDING_DELETES_KEY) ?? "[]"));
+	} catch {
+		return new Set();
+	}
+};
+const setPendingDeletes = (ids: Set<number>) => localStorage.setItem(PENDING_DELETES_KEY, JSON.stringify([...ids]));
+
+/** Called with every local save: records deletions, and uploads shortly after it's written (coalesced). */
+export function tasksChanged(saved: Promise<Task[]>) {
+	savedTasks = saved;
+	const fromRemote = applyingRemote;
+	saveChain = saveChain
+		.then(() => saved)
+		.then((tasks) => {
+			const ids = new Set(tasks.map((t) => t.id));
+			if (savedIds && !fromRemote) {
+				const removed = [...savedIds].filter((id) => !ids.has(id));
+				if (removed.length) setPendingDeletes(new Set([...pendingDeletes(), ...removed]));
+			}
+			savedIds = ids;
+		})
+		.catch(() => {});
 	if (!account.user) return;
 	clearTimeout(taskUploadTimer);
 	taskUploadTimer = setTimeout(() => uploadTasks().catch(failed), 400);
@@ -216,9 +261,12 @@ export function tasksChanged() {
 
 function uploadTasks() {
 	return taskQueue(async () => {
-		if (!taskList || !account.user) return;
+		if (!taskList || !account.user || !savedTasks) return;
+		const tasks = await savedTasks.catch(() => null);
+		if (!tasks) return; // not saved: don't claim anything about it
+		await saveChain; // deletions recorded
 		const snapshot = loadJson<Snapshot>("tasks", {});
-		const { upserts, deletes } = localChanges($state.snapshot(taskList.get()), snapshot);
+		const { upserts, deletes } = localChanges(tasks, snapshot, pendingDeletes());
 		if (!upserts.length && !deletes.length) return;
 		if (upserts.length) {
 			const { error } = await supabase.from("tasks").upsert(
@@ -235,15 +283,33 @@ function uploadTasks() {
 			if (error) throw error;
 		}
 		saveJson("tasks", afterUpload(snapshot, upserts, deletes));
+		const pending = pendingDeletes();
+		deletes.forEach((id) => pending.delete(id));
+		setPendingDeletes(pending);
 		succeeded();
 	});
 }
 
-function applyTaskRows(rows: TaskRow[]) {
+async function applyTaskRows(rows: TaskRow[]) {
 	if (!taskList) return;
-	const merged = mergeRemote($state.snapshot(taskList.get()), loadJson<Snapshot>("tasks", {}), rows);
+	const pending = pendingDeletes();
+	const merged = mergeRemote($state.snapshot(taskList.get()), loadJson<Snapshot>("tasks", {}), rows, pending);
+	// Save the list before recording what the server has, so the two never
+	// disagree about a task this device doesn't have yet.
+	if (merged.changed) {
+		applyingRemote = true;
+		const saved = taskList.set(merged.tasks);
+		applyingRemote = false;
+		await saved;
+	}
 	saveJson("tasks", merged.snapshot);
-	if (merged.changed) taskList.set(merged.tasks);
+	// Deleted on the server already: nothing left to upload for those.
+	const gone = rows.filter((r) => r.deleted_at && pending.has(Number(r.id)));
+	if (gone.length) {
+		const now = pendingDeletes();
+		gone.forEach((r) => now.delete(Number(r.id)));
+		setPendingDeletes(now);
+	}
 }
 
 function downloadTasks() {
@@ -251,7 +317,7 @@ function downloadTasks() {
 		if (!taskList) return;
 		const { data, error } = await supabase.from("tasks").select("*");
 		if (error) throw error;
-		applyTaskRows(data as TaskRow[]);
+		await applyTaskRows(data as TaskRow[]);
 	}).then(() => uploadTasks());
 }
 
@@ -299,7 +365,7 @@ function downloadSettings() {
 
 // Upload settings shortly after they change.
 let settingsTimer: ReturnType<typeof setTimeout> | undefined;
-$effect.root(() => {
+const stopSettingsEffect = $effect.root(() => {
 	$effect(() => {
 		const key = stable(sharedSettings());
 		if (!account.user || lastSettings === null || key === lastSettings) return;
@@ -354,9 +420,10 @@ function downloadTimer() {
 	}).then(() => uploadTimerIfChanged());
 }
 
-listen("timer-state", () => {
+const stopTimerListener = listen("timer-state", () => {
 	uploadTimerIfChanged().catch(failed);
-}).catch(console.error);
+});
+stopTimerListener.catch(console.error);
 
 // --- Starting and stopping ------------------------------------------------------
 
@@ -416,7 +483,7 @@ function subscribe(userId: string) {
 	channel = supabase
 		.channel(`user:${userId}`)
 		.on("postgres_changes", { event: "*", schema: "public", table: "tasks", filter }, (payload) => {
-			if (payload.new && "id" in payload.new) taskQueue(async () => applyTaskRows([payload.new as TaskRow])).catch(failed);
+			if (payload.new && "id" in payload.new) taskQueue(() => applyTaskRows([payload.new as TaskRow])).catch(failed);
 		})
 		.on("postgres_changes", { event: "INSERT", schema: "public", table: "pomodoros", filter }, (payload) => {
 			mergeRemotePomodoros([payload.new]).catch(failed);
@@ -439,7 +506,7 @@ function subscribe(userId: string) {
 		});
 }
 
-$effect.root(() => {
+const stopAccountEffect = $effect.root(() => {
 	$effect(() => {
 		const userId = account.user?.id ?? null;
 		if (userId === syncedUserId) return;
@@ -464,12 +531,30 @@ $effect.root(() => {
 
 // Pomodoros finished here go up right away. Back online, retry now rather
 // than waiting out the backoff.
-listen("pomodoro-completed", () => {
+const stopPomodoroListener = listen("pomodoro-completed", () => {
 	if (account.user) syncHistory().catch(failed);
-}).catch(console.error);
-window.addEventListener("online", () => {
+});
+stopPomodoroListener.catch(console.error);
+window.addEventListener("online", onOnline);
+function onOnline() {
 	if (!account.user) return;
 	const firstTime = retryFirstTime;
 	stopRetrying();
 	syncAll(firstTime);
+}
+
+// In development, Vite can swap this module for a new copy without reloading
+// the page. Shut this copy down so two of them don't sync side by side.
+import.meta.hot?.dispose(() => {
+	stopRetrying();
+	clearTimeout(taskUploadTimer);
+	clearTimeout(settingsTimer);
+	if (channel) supabase.removeChannel(channel);
+	channel = null;
+	taskList = null;
+	stopTimerListener.then((stop) => stop());
+	stopPomodoroListener.then((stop) => stop());
+	window.removeEventListener("online", onOnline);
+	stopSettingsEffect();
+	stopAccountEffect();
 });

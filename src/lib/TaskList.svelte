@@ -39,10 +39,14 @@
         }
     }
 
-    function save() {
-        invoke("save_data", { data: JSON.stringify(tasks) }).catch(console.error);
+    /** Saves the list to disk (and uploads it to the account, if signed in, once written). */
+    function save(): Promise<void> {
+        const data = $state.snapshot(tasks);
+        const saved = invoke("save_data", { data: JSON.stringify(data) }).then(() => data);
+        saved.catch(console.error);
         reportLinkedEvents();
-        tasksChanged(); // uploads to the account, if signed in
+        tasksChanged(saved);
+        return saved.then(() => {});
     }
 
     /** Tells the Rust side which calendar events have tasks, so it can sync renames and deletes. */
@@ -136,7 +140,7 @@
                 get: () => tasks,
                 set: (next) => {
                     tasks = next;
-                    save();
+                    return save();
                 },
             });
 
