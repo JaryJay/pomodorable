@@ -49,6 +49,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             take_calendar_changes,
             history::get_history,
             history::history_merge,
+            history::history_clear,
             rewards::set_purchases,
             rewards::get_purchases,
             timer::timer_get_synced,

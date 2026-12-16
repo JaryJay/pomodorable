@@ -95,6 +95,25 @@ export function localChanges(
 }
 
 /**
+ * Signing in: the account's tasks, then the ones on this device after them.
+ * A signed-out device only has tasks made while signed out (signing out clears
+ * the account's), so they all join the account; calendar tasks the account
+ * already has aren't added twice.
+ */
+export function appendToAccount(tasks: Task[], rows: TaskRow[]): { tasks: Task[]; snapshot: Snapshot } {
+	const live = rows
+		.filter((r) => !r.deleted_at)
+		.sort((a, b) => a.position - b.position || a.id - b.id);
+	const snapshot: Snapshot = Object.fromEntries(
+		live.map((r) => [r.id, { content: rowKey(r), position: r.position }]),
+	);
+	const ids = new Set(live.map((r) => r.id));
+	const events = new Set(live.map((r) => r.calendar_event_id).filter(Boolean));
+	const local = tasks.filter((t) => !ids.has(t.id) && !(t.calendarEventId && events.has(t.calendarEventId)));
+	return { tasks: [...live.map(fromRow), ...local], snapshot };
+}
+
+/**
  * Positions for a list in order, given the positions its tasks had (none for
  * new ones). The most tasks that are still in order keep theirs; the others
  * (moved or new) get one between their neighbors.

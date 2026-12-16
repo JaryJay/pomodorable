@@ -2,10 +2,10 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { settings, type Settings } from "../appSettings.svelte";
 import { taskStore } from "../taskStore.svelte";
-import { account, watchAccount } from "./account.svelte";
+import { account, endSession, watchAccount } from "./account.svelte";
 import type { Json, Tables, TablesInsert } from "./database.types";
 import { supabase } from "./supabase";
-import { afterUpload, localChanges, mergeRemote, type TaskRow } from "./taskMerge";
+import { afterUpload, appendToAccount, localChanges, mergeRemote, type TaskRow } from "./taskMerge";
 
 /**
  * Keeps a signed-in user's devices in step. Everything still lives on the
@@ -16,6 +16,10 @@ import { afterUpload, localChanges, mergeRemote, type TaskRow } from "./taskMerg
  * - Pomodoro history: added on any device, merged by id everywhere. XP comes
  *   from it, so XP follows the account.
  * - Purchases: the account's are what's owned (bought on the server).
+ *
+ * Signing in adds what's on this device (made while signed out) to the
+ * account. Signing out takes the account's tasks, history and purchases off the
+ * device, so another account can sign in with nothing carried across.
  * - Tasks: see taskMerge.ts.
  * - Settings: all but the per-device ones (see DEVICE_SETTINGS).
  * - The timer: start/pause/skip on one device shows on all.
@@ -179,28 +183,9 @@ function mergeRemotePomodoros(rows: Tables<"pomodoros">[]) {
 
 const purchaseQueue = serial();
 
-/** Postgres's code for an exception raised on purpose (buy_item's refusals). */
-const REFUSED = "P0001";
-
-/**
- * Makes this device own what the account owns. Things bought on this device
- * before signing in are bought for the account first, if the coins allow.
- */
-function syncPurchases(carryOverLocal = false) {
+/** Makes this device own what the account owns. */
+function syncPurchases() {
 	return purchaseQueue(async () => {
-		if (carryOverLocal) {
-			const { data, error } = await supabase.from("purchases").select("item_id");
-			if (error) throw error;
-			const owned = new Set(data.map((r) => r.item_id));
-			for (const p of await invoke<{ itemId: string }[]>("get_purchases")) {
-				if (owned.has(p.itemId)) continue;
-				const { error } = await supabase.rpc("buy_item", { item: p.itemId });
-				// Refused (too few coins): it stays unowned. Anything else is tried
-				// again later, before the local purchases are replaced below.
-				if (error?.code === REFUSED) console.warn(`Couldn't carry over ${p.itemId}:`, error.message);
-				else if (error) throw error;
-			}
-		}
 		const { data, error } = await supabase.from("purchases").select("item_id, price, purchased_at");
 		if (error) throw error;
 		const purchases = data.map((r) => ({ itemId: r.item_id, price: r.price, purchasedAt: r.purchased_at }));
@@ -278,7 +263,13 @@ function downloadTasks() {
 		if (!(await tasksForAccount())) return;
 		const { data, error } = await supabase.from("tasks").select("*");
 		if (error) throw error;
-		await applyTaskRows(data);
+		if (Object.keys(taskStore.sync.synced).length === 0) {
+			// Just signed in: the account's tasks, then this device's after them.
+			const joined = appendToAccount($state.snapshot(taskStore.tasks), data);
+			await taskStore.applySync({ ...taskStore.sync, synced: joined.snapshot }, joined.tasks);
+		} else {
+			await applyTaskRows(data);
+		}
 	}).then(() => uploadTasks());
 }
 
@@ -381,8 +372,6 @@ const RETRY_FIRST_MS = 2_000;
 const RETRY_MAX_MS = 5 * 60_000;
 let retryTimer: ReturnType<typeof setTimeout> | undefined;
 let failuresInARow = 0;
-/** Whether the sync being retried is the first since signing in (see syncAll). */
-let retryFirstTime = false;
 
 /** The wait before the next retry: doubles each time, up to the maximum, ±20%. */
 export function nextRetryDelay(failuresInARow: number, random = Math.random()): number {
@@ -395,7 +384,7 @@ function scheduleRetry() {
 	const delay = nextRetryDelay(failuresInARow++);
 	retryTimer = setTimeout(() => {
 		retryTimer = undefined;
-		if (account.user) syncAll(retryFirstTime);
+		if (account.user) syncAll();
 	}, delay);
 }
 
@@ -403,21 +392,19 @@ function stopRetrying() {
 	clearTimeout(retryTimer);
 	retryTimer = undefined;
 	failuresInARow = 0;
-	retryFirstTime = false;
 }
 
 // --- Running --------------------------------------------------------------------
 
-/** Everything, both ways. `firstTime` is the first sync after signing in here. */
-async function syncAll(firstTime = false) {
+/** Everything, both ways. */
+async function syncAll() {
 	syncStatus.state = "syncing";
 	try {
 		await syncHistory();
-		await Promise.all([syncPurchases(firstTime), downloadSettings(), downloadTimer(), downloadTasks()]);
+		await Promise.all([syncPurchases(), downloadSettings(), downloadTimer(), downloadTasks()]);
 		stopRetrying();
 		succeeded();
 	} catch (e) {
-		retryFirstTime ||= firstTime;
 		failed(e);
 	}
 }
@@ -481,10 +468,8 @@ export function startSync(): () => void {
 					syncStatus.state = "off";
 					return;
 				}
-				const firstTime = !localStorage.getItem(storageKey("signedInBefore"));
-				localStorage.setItem(storageKey("signedInBefore"), "1");
 				unsubscribe = subscribe(userId);
-				syncAll(firstTime);
+				syncAll();
 			});
 
 			// Settings go up shortly after they change.
@@ -514,9 +499,8 @@ export function startSync(): () => void {
 	// Back online, retry now rather than waiting out the backoff.
 	const onOnline = () => {
 		if (!account.user) return;
-		const firstTime = retryFirstTime;
 		stopRetrying();
-		syncAll(firstTime);
+		syncAll();
 	};
 	window.addEventListener("online", onOnline);
 
@@ -530,6 +514,52 @@ export function startSync(): () => void {
 		window.removeEventListener("online", onOnline);
 		syncStatus.state = "off";
 	};
+}
+
+// --- Signing out ----------------------------------------------------------------
+
+/**
+ * Signs out of the account on this device and takes its tasks, history and
+ * purchases off the device (they stay in the account). First it uploads what
+ * it can; if changes still haven't reached the server (offline, say), it
+ * doesn't sign out unless `anyway`, and returns how many there are. Returns 0
+ * once signed out.
+ */
+export async function signOutOfAccount({ anyway = false } = {}): Promise<number> {
+	const userId = account.user?.id;
+	if (!userId) return 0;
+	account.busy = true;
+	account.error = null;
+	try {
+		if (!anyway) {
+			await Promise.all([uploadTasks(), syncHistory(), uploadSettings()]).catch(() => {});
+			const unsynced = await unsyncedChanges();
+			if (unsynced > 0) return unsynced;
+		}
+		if (!(await endSession())) return 0;
+		await taskStore.clear();
+		await invoke("history_clear");
+		await invoke("set_purchases", { purchases: [] });
+		const prefix = `pomodorable.sync.${userId}.`;
+		Object.keys(localStorage)
+			.filter((key) => key.startsWith(prefix))
+			.forEach((key) => localStorage.removeItem(key));
+		return 0;
+	} finally {
+		account.busy = false;
+	}
+}
+
+/** Changes made here that haven't reached the server: tasks, pomodoros, and settings (as one). */
+async function unsyncedChanges(): Promise<number> {
+	const { synced, deleted } = taskStore.sync;
+	const tasks = localChanges($state.snapshot(taskStore.tasks), synced, new Set(deleted));
+	const { uploadedFrom } = loadJson<HistoryCursor>("history", { uploadedFrom: 0, downloadedTo: null });
+	const history = (await invoke<HistoryEntry[]>("get_history")).filter(
+		(e) => Date.parse(e.completedAt) > uploadedFrom,
+	);
+	const settingsChanged = settingsOnServer !== undefined && stable(sharedSettings()) !== settingsOnServer;
+	return tasks.upserts.length + tasks.deletes.length + history.length + (settingsChanged ? 1 : 0);
 }
 
 /** Removes what older versions kept in localStorage for task sync (it's in the tasks file now). */

@@ -64,16 +64,12 @@ export async function signIn() {
 	}
 }
 
-/** Signs out of the account on this device. Local data stays. */
-export async function signOut() {
-	account.busy = true;
-	account.error = null;
-	try {
-		const { error } = await supabase.auth.signOut({ scope: "local" });
-		if (error) throw error;
-	} catch (e) {
-		account.error = e instanceof Error ? e.message : String(e);
-	} finally {
-		account.busy = false;
-	}
+/**
+ * Signs out of the account on this device (just the session: see
+ * sync's signOutOfAccount for the data). False if it didn't work.
+ */
+export async function endSession(): Promise<boolean> {
+	const { error } = await supabase.auth.signOut({ scope: "local" });
+	if (error) account.error = error.message;
+	return !error;
 }

@@ -10,7 +10,7 @@ import type { Snapshot } from "./sync/taskMerge";
  * tasks, in the same write, so the two can never disagree.
  */
 export interface TaskSyncState {
-	/** The account this is about. Another account starts over. */
+	/** The account the tasks belong to; null for tasks made while signed out. */
 	userId: string | null;
 	/** Each task as the server last had it, as far as this device knows. */
 	synced: Snapshot;
@@ -81,14 +81,15 @@ class TaskStore {
 		return this.#write();
 	}
 
-	/**
-	 * Ties the sync state to an account. Deletions made before ever signing in
-	 * still count; a different account than last time starts over.
-	 */
+	/** Ties the sync state to an account. Another account starts over. */
 	useAccount(userId: string): Promise<void> {
 		if (this.sync.userId === userId) return Promise.resolve();
-		const deleted = this.sync.userId === null ? this.sync.deleted : [];
-		return this.applySync({ ...emptySync(userId), deleted });
+		return this.applySync(emptySync(userId));
+	}
+
+	/** Empties the list and forgets the account (signing out: the tasks are the account's). */
+	clear(): Promise<void> {
+		return this.applySync(emptySync(null), []);
 	}
 
 	/** Loads the saved tasks and starts following calendar events and pomodoros. Returns a stop function. */

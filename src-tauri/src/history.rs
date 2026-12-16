@@ -93,6 +93,17 @@ pub fn history_merge(app: AppHandle, entries: Vec<HistoryEntry>) -> usize {
     added
 }
 
+/// Forgets every recorded pomodoro. Signing out does this: the pomodoros belong
+/// to the account, and come back with it.
+#[tauri::command]
+pub fn history_clear(app: AppHandle) -> Result<(), String> {
+    if let Some(path) = history_path(&app).filter(|p| p.exists()) {
+        fs::remove_file(path).map_err(|e| e.to_string())?;
+    }
+    let _ = app.emit("history-changed", 0);
+    Ok(())
+}
+
 /// All recorded pomodoros, oldest first. Unreadable lines are skipped.
 #[tauri::command]
 pub fn get_history(app: AppHandle) -> Vec<HistoryEntry> {
