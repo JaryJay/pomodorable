@@ -220,11 +220,15 @@ function uploadTasks() {
 		const { synced, deleted } = taskStore.sync;
 		const { upserts, deletes } = localChanges($state.snapshot(taskStore.tasks), synced, new Set(deleted));
 		if (!upserts.length && !deletes.length) return;
-		if (upserts.length) {
-			const { error } = await supabase.from("tasks").upsert(
-				upserts.map((r) => ({ ...r, deleted_at: null })),
-				{ onConflict: "user_id,id" },
-			);
+		// Edits leave the server's deletion mark alone, so a task deleted on
+		// another device stays deleted. Only tasks new to the server from here
+		// (added, or back from an undo) clear it. Sent apart: supabase-js fills
+		// a field missing from some rows with null.
+		const added = upserts.filter((r) => !synced[r.id]).map((r) => ({ ...r, deleted_at: null }));
+		const edited = upserts.filter((r) => synced[r.id]);
+		for (const rows of [added, edited]) {
+			if (!rows.length) continue;
+			const { error } = await supabase.from("tasks").upsert(rows, { onConflict: "user_id,id" });
 			if (error) throw error;
 		}
 		if (deletes.length) {
