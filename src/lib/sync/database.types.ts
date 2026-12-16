@@ -136,22 +136,6 @@ export type Database = {
         }
         Relationships: []
       }
-      shop_config: {
-        Row: {
-          id: boolean
-          price_growth: number
-        }
-        ComputedFields: never
-        Insert: {
-          id?: boolean
-          price_growth: number
-        }
-        Update: {
-          id?: boolean
-          price_growth?: number
-        }
-        Relationships: []
-      }
       shop_items: {
         Row: {
           id: string
@@ -210,13 +194,6 @@ export type Database = {
           name: string
           price: number
           sort: number
-        }[]
-      }
-      shop_prices: {
-        Args: Record<PropertyKey, never>
-        Returns: {
-          item_id: string
-          price: number
         }[]
       }
     }

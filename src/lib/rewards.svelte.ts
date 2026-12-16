@@ -77,8 +77,7 @@ function cachedItems(): ShopItem[] {
 
 /**
  * The shop as the server last described it: its themes and backgrounds, and
- * what everything costs this account now (each paid item bought raises the
- * rest). Prices are null until loaded, or if they couldn't be.
+ * what everything costs. Prices are null until loaded, or if they couldn't be.
  */
 export const shop: { items: ShopItem[]; prices: Record<string, number> | null; unavailable: boolean } = $state({
 	items: cachedItems(),

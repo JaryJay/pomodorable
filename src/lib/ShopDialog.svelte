@@ -50,11 +50,9 @@
 		refreshWallet().catch(console.error);
 	});
 
-	// What's for sale and what it costs, while it's open: again whenever what's
-	// owned changes (a purchase on another device raises the prices too).
+	// What's for sale and what it costs, each time it opens or the account changes.
 	$effect(() => {
 		if (!open) return;
-		void rewards.wallet?.owned.length;
 		void account.user?.id;
 		loadShop();
 	});
@@ -77,8 +75,7 @@
 				<XpBar />
 				<p class="text-sm text-white/70">
 					Finish pomodoros to earn XP: one per focused minute, overtime included. Every XP is also a coin
-					to spend here; spending never lowers your level. Each thing you buy makes the rest a bit
-					pricier.
+					to spend here; spending never lowers your level.
 				</p>
 			</div>
 
