@@ -3,12 +3,15 @@ import { listen } from "@tauri-apps/api/event";
 import { settings } from "./appSettings.svelte";
 import { account } from "./sync/account.svelte";
 import { buyForAccount } from "./sync/engine.svelte";
+import { supabase } from "./sync/supabase";
 
 /**
  * Rewards: XP comes only from finished pomodoros (1 per focused minute, overtime
  * included, up to 180 per pomodoro; completing tasks earns nothing). Coins are
  * XP minus what's been spent. The Rust side (src-tauri/src/rewards.rs) works
  * both out from the pomodoro history; this file holds the shop's catalog.
+ * Prices are only on the server (shop_prices), so they can change without an
+ * app update; without a connection the shop is closed.
  */
 
 export type ItemKind = "theme" | "background" | "sound";
@@ -17,40 +20,36 @@ export interface ShopItem {
 	id: string;
 	kind: ItemKind;
 	name: string;
-	/** What it costs before anything's been bought (see priceOf); 0 for the free defaults. */
-	price: number;
+	/** The default of its kind: always owned, with or without the shop. */
+	free?: boolean;
 	/** What equipping sets: a theme or background name, or a sound name. */
 	value: string;
 }
 
-const THEME_PRICE = 150;
-const BACKGROUND_PRICE = 250;
-const SOUND_PRICE = 200;
-
-const theme = (value: string, name: string, price = THEME_PRICE): ShopItem => ({
+const theme = (value: string, name: string, free = false): ShopItem => ({
 	id: `theme:${value}`,
 	kind: "theme",
 	name,
-	price,
+	free,
 	value,
 });
-const background = (value: string, name: string, price = BACKGROUND_PRICE): ShopItem => ({
+const background = (value: string, name: string, free = false): ShopItem => ({
 	id: `background:${value}`,
 	kind: "background",
 	name,
-	price,
+	free,
 	value,
 });
-const sound = (file: string, name: string, price = SOUND_PRICE): ShopItem => ({
+const sound = (file: string, name: string, free = false): ShopItem => ({
 	id: `sound:${file}`,
 	kind: "sound",
 	name,
-	price,
+	free,
 	value: `Pomodorable ${name}`,
 });
 
 export const catalog: ShopItem[] = [
-	theme("indigo", "Indigo", 0),
+	theme("indigo", "Indigo", true),
 	theme("rose", "Rose"),
 	theme("emerald", "Emerald"),
 	theme("amber", "Amber"),
@@ -58,14 +57,14 @@ export const catalog: ShopItem[] = [
 	theme("fuchsia", "Fuchsia"),
 	theme("teal", "Teal"),
 	theme("slate", "Slate"),
-	background("photo", "Mountains", 0),
+	background("photo", "Mountains", true),
 	background("dusk", "Dusk"),
 	background("aurora", "Aurora"),
 	background("ocean", "Ocean"),
 	background("forest", "Forest"),
 	background("sakura", "Sakura"),
 	background("midnight", "Midnight"),
-	sound("marimba", "Marimba", 0),
+	sound("marimba", "Marimba", true),
 	sound("kalimba", "Kalimba"),
 	sound("woodblock", "Woodblock"),
 	sound("chime", "Chime"),
@@ -93,25 +92,30 @@ export interface Wallet {
 /** The latest wallet from the Rust side (null until loaded). */
 export const rewards: { wallet: Wallet | null } = $state({ wallet: null });
 
-export const owns = (item: ShopItem) => item.price === 0 || !!rewards.wallet?.owned.includes(item.id);
+export const owns = (item: ShopItem) => !!item.free || !!rewards.wallet?.owned.includes(item.id);
 
 /**
- * Each paid item bought makes every other one cost this much more, so the
- * whole shop takes months to unlock, not days. The server (buy_item) charges
- * the same.
+ * What each item costs this account now, as the server works it out (each
+ * paid item bought raises the rest). Null until loaded, or if it couldn't be.
  */
-export const PRICE_GROWTH = 1.2;
+export const shop: { prices: Record<string, number> | null; unavailable: boolean } = $state({
+	prices: null,
+	unavailable: false,
+});
 
-/** What an item costs after `bought` paid items, to the nearest 10 coins. */
-export const priceAfter = (base: number, bought: number) =>
-	base === 0 ? 0 : Math.round((base * PRICE_GROWTH ** bought) / 10) * 10;
-
-/** How many paid items are owned. */
-const paidOwned = () =>
-	(rewards.wallet?.owned ?? []).filter((id) => (catalog.find((i) => i.id === id)?.price ?? 0) > 0).length;
-
-/** What an item costs now. */
-export const priceOf = (item: ShopItem) => priceAfter(item.price, paidOwned());
+/** Asks the server what things cost. */
+export async function loadPrices() {
+	try {
+		const { data, error } = await supabase.rpc("shop_prices");
+		if (error) throw error;
+		shop.prices = Object.fromEntries(data.map((row) => [row.item_id, row.price]));
+		shop.unavailable = false;
+	} catch (e) {
+		console.error(e);
+		shop.prices = null;
+		shop.unavailable = true;
+	}
+}
 
 /** XP a pomodoro of this length earns (mirrors xp_for in rewards.rs). */
 export const xpFor = (durationMs: number) => Math.min(180, Math.max(0, Math.floor(durationMs / 60_000)));
@@ -125,13 +129,13 @@ export async function buy(item: ShopItem) {
 	// Purchases belong to the account: the server checks the price and coins.
 	if (!account.user) throw new Error("Sign in (in Settings) to buy things.");
 	await buyForAccount(item.id);
-	await refreshWallet();
+	await Promise.all([refreshWallet(), loadPrices()]);
 }
 
 /** The equipped item of a kind, falling back to the free one if it isn't owned. */
 const equipped = (kind: ItemKind, value: string) => {
 	const item = catalog.find((i) => i.kind === kind && i.value === value);
-	return item && owns(item) ? value : catalog.find((i) => i.kind === kind && i.price === 0)!.value;
+	return item && owns(item) ? value : catalog.find((i) => i.kind === kind && i.free)!.value;
 };
 
 /**

@@ -6,7 +6,7 @@
 	import MaterialSymbolsCheckRounded from "~icons/material-symbols/check-rounded";
 	import MaterialSymbolsVolumeUpOutline from "~icons/material-symbols/volume-up-outline";
 	import { settings } from "./appSettings.svelte";
-	import { buy, catalog, priceOf, refreshWallet, owns, rewards, type ItemKind, type ShopItem } from "./rewards.svelte";
+	import { buy, catalog, loadPrices, refreshWallet, owns, rewards, shop, type ItemKind, type ShopItem } from "./rewards.svelte";
 	import XpBar from "./XpBar.svelte";
 	import { account } from "./sync/account.svelte";
 
@@ -49,6 +49,15 @@
 		error = null;
 		refreshWallet().catch(console.error);
 	});
+
+	// Prices, while it's open: again whenever what's owned changes (a purchase
+	// on another device raises them too).
+	$effect(() => {
+		if (!open) return;
+		void rewards.wallet?.owned.length;
+		void account.user?.id;
+		loadPrices();
+	});
 </script>
 
 <Dialog.Root bind:open>
@@ -80,6 +89,12 @@
 				</p>
 			{/if}
 
+			{#if shop.unavailable}
+				<p class="rounded-xs bg-black/20 px-3 py-2 text-sm">
+					The shop needs an internet connection. What you own can still be used.
+				</p>
+			{/if}
+
 			{#if error}
 				<p role="alert" class="rounded-xs bg-red-500/30 px-3 py-2 text-sm">{error}</p>
 			{/if}
@@ -94,7 +109,7 @@
 						{#each catalog.filter((i) => i.kind === section.kind) as item (item.id)}
 							{@const owned = owns(item)}
 							{@const equipped = owned && isEquipped(item)}
-							{@const price = priceOf(item)}
+							{@const price = shop.prices?.[item.id]}
 							<div
 								class="flex flex-col gap-2 rounded-sm border p-2 transition-all {equipped
 									? 'border-white/70 bg-white/15'
@@ -123,6 +138,8 @@
 										<span class="flex items-center gap-0.5 text-xs text-white/80"><MaterialSymbolsCheckRounded /> In use</span>
 									{:else if owned}
 										<button onclick={() => equip(item)} class="rounded-xs bg-white/20 px-2 py-0.5 text-xs hover:bg-white/30 transition-all">Use</button>
+									{:else if price === undefined}
+										<span class="text-xs text-white/60">{shop.unavailable ? "Offline" : shop.prices ? "Not for sale" : "…"}</span>
 									{:else}
 										<button
 											onclick={() => purchase(item)}

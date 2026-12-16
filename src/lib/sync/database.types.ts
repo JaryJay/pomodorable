@@ -136,6 +136,22 @@ export type Database = {
         }
         Relationships: []
       }
+      shop_config: {
+        Row: {
+          id: boolean
+          price_growth: number
+        }
+        ComputedFields: never
+        Insert: {
+          id?: boolean
+          price_growth: number
+        }
+        Update: {
+          id?: boolean
+          price_growth?: number
+        }
+        Relationships: []
+      }
       shop_items: {
         Row: {
           id: string
@@ -173,6 +189,13 @@ export type Database = {
       }
       push_pomodoros: { Args: { rows: Json }; Returns: undefined }
       push_records: { Args: { rows: Json }; Returns: undefined }
+      shop_prices: {
+        Args: Record<PropertyKey, never>
+        Returns: {
+          item_id: string
+          price: number
+        }[]
+      }
     }
     Enums: {
       [_ in never]: never
