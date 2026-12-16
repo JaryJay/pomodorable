@@ -366,13 +366,26 @@ const timerQueue = serial();
  */
 let timerOnServer: string | null | undefined;
 
+/**
+ * When this device's timer last changed (by anyone's hand), signed in or not:
+ * on sign-in, the newer of it and the account's wins. Device-wide, unlike the
+ * per-account notes, so changes made signed out count.
+ */
+const TIMER_CHANGED_AT = "pomodorable.timerChangedAt";
+let timerSeen: string | undefined;
+
+async function noteTimerChange() {
+	const key = stable(await invoke<NonNullable<Json>>("timer_get_synced"));
+	if (timerSeen !== undefined && key !== timerSeen) localStorage.setItem(TIMER_CHANGED_AT, String(Date.now()));
+	timerSeen = key;
+}
+
 function uploadTimerIfChanged() {
 	return timerQueue(async () => {
 		if (!account.user || timerOnServer === undefined) return;
 		const data = await invoke<NonNullable<Json>>("timer_get_synced");
 		const key = stable(data);
 		if (key === timerOnServer) return;
-		saveJson("timerChangedAt", Date.now());
 		const { error } = await supabase
 			.from("timer_state")
 			.upsert({ data, device_id: DEVICE_ID }, { onConflict: "user_id" });
@@ -409,7 +422,7 @@ function downloadTimer() {
 	return timerQueue(async () => {
 		const { data, error } = await supabase.from("timer_state").select("data, updated_at").maybeSingle();
 		if (error) throw error;
-		const localChangedAt = loadJson<number>("timerChangedAt", 0);
+		const localChangedAt = Number(localStorage.getItem(TIMER_CHANGED_AT) ?? 0);
 		if (data && Date.parse(data.updated_at) > localChangedAt) await applyTimer(data.data);
 		else timerOnServer = data ? stable(data.data) : null;
 	}).then(() => uploadTimerIfChanged());
@@ -546,7 +559,13 @@ export function startSync(): () => void {
 	};
 
 	// The timer, and pomodoros finished here, go up right away.
-	listening(listen("timer-state", () => uploadTimerIfChanged().catch(failed)));
+	noteTimerChange().catch(console.error);
+	listening(
+		listen("timer-state", () => {
+			noteTimerChange().catch(console.error);
+			uploadTimerIfChanged().catch(failed);
+		}),
+	);
 	listening(listen("pomodoro-completed", () => account.user && syncHistory().catch(failed)));
 
 	// Back online, retry now rather than waiting out the backoff.
