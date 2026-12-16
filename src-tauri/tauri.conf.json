@@ -42,7 +42,7 @@
   },
   "productName": "Pomodorable",
   "mainBinaryName": "pomodorable",
-  "version": "0.1.0",
+  "version": "../package.json",
   "identifier": "pomodorable",
   "app": {
     "windows": [

@@ -1,6 +1,7 @@
 [package]
 name = "pomodorable"
-version = "0.1.0"
+# Not the app's version: that's in package.json (tauri.conf.json points there).
+version = "0.0.0"
 description = "A pomodoro timer with tasks, stats and Google Calendar sync"
 authors = ["Jay"]
 license = "MIT"
