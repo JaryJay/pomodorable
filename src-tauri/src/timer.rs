@@ -472,16 +472,24 @@ impl Timer {
     }
 
     /// Shows the time left and task in the window's title bar, when it changed.
+    /// Shows the time left in the window title, when it changed.
     fn refresh_window_title(&self, app: &AppHandle) {
         let title = self.state.lock().unwrap().window_title(Utc::now());
-        let mut shown = self.window_title.lock().unwrap();
-        if shown.as_ref() == Some(&title) {
-            return;
-        }
-        if let Some(window) = app.get_webview_window("main") {
-            let _ = window.set_title(&title);
-            *shown = Some(title);
-        }
+        // Window and tray changes run on the main thread. Queue them rather
+        // than wait: the main thread may be in a command waiting on this
+        // timer's locks, and waiting on each other would freeze the app.
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            let timer = handle.state::<Timer>();
+            let mut shown = timer.window_title.lock().unwrap();
+            if shown.as_ref() == Some(&title) {
+                return;
+            }
+            if let Some(window) = handle.get_webview_window("main") {
+                let _ = window.set_title(&title);
+                *shown = Some(title);
+            }
+        });
     }
 
     /// Shows the time left next to the tray icon, when it changed.
@@ -492,16 +500,20 @@ impl Timer {
             return;
         }
         let title = self.state.lock().unwrap().menu_bar_title(Utc::now());
-        let mut shown = self.menu_bar_title.lock().unwrap();
-        if shown.as_ref() == Some(&title) {
-            return;
-        }
-        if let Some(tray) = app.tray_by_id("main") {
-            let _ = tray.set_title(title.as_deref());
-            let tooltip = title.as_deref().map_or("Pomodorable".to_string(), |t| format!("Pomodorable · {t}"));
-            let _ = tray.set_tooltip(Some(tooltip));
-            *shown = Some(title);
-        }
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            let timer = handle.state::<Timer>();
+            let mut shown = timer.menu_bar_title.lock().unwrap();
+            if shown.as_ref() == Some(&title) {
+                return;
+            }
+            if let Some(tray) = handle.tray_by_id("main") {
+                let _ = tray.set_title(title.as_deref());
+                let tooltip = title.as_deref().map_or("Pomodorable".to_string(), |t| format!("Pomodorable · {t}"));
+                let _ = tray.set_tooltip(Some(tooltip));
+                *shown = Some(title);
+            }
+        });
     }
 
     fn snapshot_of(state: &TimerState, now: DateTime<Utc>) -> TimerSnapshot {
