@@ -33,7 +33,8 @@ export const syncStatus: {
 } = $state({ state: "off", lastSyncedAt: null });
 
 /** Settings that stay on each device instead of syncing. */
-const DEVICE_SETTINGS: (keyof Settings)[] = ["startOnLaunch", "showInMenuBar", "soundVolume", "discordPresence"];
+// The sound too: system sounds differ from one OS to another.
+const DEVICE_SETTINGS: (keyof Settings)[] = ["startOnLaunch", "showInMenuBar", "sound", "soundVolume", "discordPresence"];
 
 const SETTINGS = "settings";
 const TIMER = "timer";
