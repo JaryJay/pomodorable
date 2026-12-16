@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { settings, type Settings } from "../appSettings.svelte";
 import { getHistory, type HistoryEntry } from "../stats";
-import { LOCAL, loadProfile, taskStore } from "../taskStore.svelte";
+import { LOCAL, loadProfile, taskStore, type ProfileData } from "../taskStore.svelte";
 import { account, endSession, watchAccount } from "./account.svelte";
 import type { Json, Tables } from "./database.types";
 import { appendTasks, stable, type SyncRecord, type Value } from "./replica";
@@ -132,20 +132,10 @@ async function syncOnce() {
 		data.replica.confirm(token);
 	}
 
-	const history = await getHistory(profile);
-	const fresh = history.filter((e) => !data.uploaded.has(e.id));
-	for (let i = 0; i < fresh.length; i += 200) {
-		const batch = fresh.slice(i, i + 200);
-		const { error } = await supabase.rpc("push_pomodoros", { rows: batch.map(toRow) as unknown as Json });
-		if (error) throw error;
-		// The server keeps the first copy of each: take its copies, in case
-		// another device's got there first.
-		const ids = batch.map((e) => e.id);
-		const { data: kept, error: readError } = await supabase.from("pomodoros").select("*").in("id", ids);
-		if (readError) throw readError;
-		await invoke("history_merge", { profile, entries: kept.map(fromRow) });
-		for (const id of ids) data.uploaded.add(id);
-	}
+	// A failure here doesn't stop the download below; the sync still fails
+	// after it, so it's retried.
+	let pushFailed: unknown = null;
+	await pushPomodoros(profile, data).catch((error) => (pushFailed = error));
 
 	for (let more = true; more; ) {
 		const { data: reply, error } = await supabase.rpc("pull_changes", { after: data.cursor });
@@ -167,6 +157,25 @@ async function syncOnce() {
 	// out be told apart from what the account has already.
 	if (await addSignedOutData(profile)) again = true;
 	await taskStore.persist();
+	if (pushFailed) throw pushFailed;
+}
+
+/** Sends pomodoros the account doesn't have yet. */
+async function pushPomodoros(profile: string, data: ProfileData) {
+	const history = await getHistory(profile);
+	const fresh = history.filter((e) => !data.uploaded.has(e.id));
+	for (let i = 0; i < fresh.length; i += 200) {
+		const batch = fresh.slice(i, i + 200);
+		const { error } = await supabase.rpc("push_pomodoros", { rows: batch.map(toRow) as unknown as Json });
+		if (error) throw error;
+		// The server keeps the first copy of each: take its copies, in case
+		// another device's got there first.
+		const ids = batch.map((e) => e.id);
+		const { data: kept, error: readError } = await supabase.from("pomodoros").select("*").in("id", ids);
+		if (readError) throw readError;
+		await invoke("history_merge", { profile, entries: kept.map(fromRow) });
+		for (const id of ids) data.uploaded.add(id);
+	}
 }
 
 /** The account's purchases, all of them (only the server makes them). */
