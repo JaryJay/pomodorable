@@ -226,6 +226,16 @@ function uploadTasks() {
 		const { synced, deleted } = taskStore.sync;
 		const { upserts, deletes } = localChanges($state.snapshot(taskStore.tasks), synced, new Set(deleted));
 		if (!upserts.length && !deletes.length) return;
+		// Deletions first: a duplicate calendar task folded into another must be
+		// gone before the combined count arrives, or a device still holding the
+		// duplicate would fold it in again.
+		if (deletes.length) {
+			const { error } = await supabase
+				.from("tasks")
+				.update({ deleted_at: new Date().toISOString() })
+				.in("id", deletes);
+			if (error) throw error;
+		}
 		// Edits leave the server's deletion mark alone, so a task deleted on
 		// another device stays deleted. Only tasks new to the server from here
 		// (added, or back from an undo) clear it. Sent apart: supabase-js fills
@@ -235,13 +245,6 @@ function uploadTasks() {
 		for (const rows of [added, edited]) {
 			if (!rows.length) continue;
 			const { error } = await supabase.from("tasks").upsert(rows, { onConflict: "user_id,id" });
-			if (error) throw error;
-		}
-		if (deletes.length) {
-			const { error } = await supabase
-				.from("tasks")
-				.update({ deleted_at: new Date().toISOString() })
-				.in("id", deletes);
 			if (error) throw error;
 		}
 		// Read the state again: the list may have changed while uploading.
