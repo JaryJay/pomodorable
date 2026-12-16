@@ -392,11 +392,14 @@ export function startSync(): () => void {
 
 	stops.push(
 		$effect.root(() => {
+			// Only the account, not each refreshed copy of its user (every hour):
+			// those would rebuild the live channel for nothing, and break it.
+			const accountId = $derived(account.user === undefined ? undefined : (account.user?.id ?? null));
+
 			// Follow the account: switch profiles, and hear about the account's changes live.
 			$effect(() => {
-				const user = account.user;
-				if (user === undefined) return;
-				const userId = user?.id ?? null;
+				const userId = accountId;
+				if (userId === undefined) return;
 				followAccount(userId).catch(console.error);
 				syncStatus.state = userId ? "syncing" : "off";
 				if (!userId) return;
