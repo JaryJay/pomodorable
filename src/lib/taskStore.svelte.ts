@@ -124,7 +124,7 @@ class TaskStore {
 	 */
 	merge(profile: string, records: SyncRecord[]): Set<string> | null {
 		if (profile !== this.profile) return null;
-		writeTasks(this.data.replica, $state.snapshot(this.tasks));
+		if (writeTasks(this.data.replica, $state.snapshot(this.tasks))) this.onLocalChange?.();
 		const changed = this.data.replica.merge(records);
 		if (changed.has(TASK)) this.#show();
 		return changed;
@@ -209,6 +209,9 @@ class TaskStore {
 		const counts = await countPomodoros(profile);
 		if (profile !== this.profile) return;
 		this.#counts = counts;
+		// Keep what's been done to the list since it was last saved (a task
+		// just added, say): the list is about to be read again.
+		if (writeTasks(this.data.replica, $state.snapshot(this.tasks))) this.#changedHere();
 		this.#show();
 	}
 
