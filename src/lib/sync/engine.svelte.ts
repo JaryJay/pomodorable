@@ -196,8 +196,9 @@ async function syncOnce() {
 async function pushPomodoros(profile: string, data: ProfileData) {
 	const history = await getHistory(profile);
 	const fresh = history.filter((e) => !data.uploaded.has(e.id));
-	for (let i = 0; i < fresh.length; i += 200) {
-		const batch = fresh.slice(i, i + 200);
+	// Batches small enough that reading them back by id fits in a URL.
+	for (let i = 0; i < fresh.length; i += 50) {
+		const batch = fresh.slice(i, i + 50);
 		const { error } = await supabase.rpc("push_pomodoros", { rows: batch.map(toRow) as unknown as Json });
 		if (error) throw error;
 		// The server keeps the first copy of each: take its copies, in case
@@ -365,7 +366,7 @@ export async function signOutOfAccount({ anyway = false } = {}): Promise<number>
 		}
 		if (!(await endSession())) return 0;
 		await followAccount(null);
-		await inTurn(() => invoke("profile_remove", { name: userId }));
+		await inTurn(() => removeProfile(userId));
 		return 0;
 	} catch (e) {
 		account.error = e instanceof Error ? e.message : String(e);
