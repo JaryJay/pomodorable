@@ -116,6 +116,8 @@ const historyQueue = serial();
 
 function syncHistory() {
 	return historyQueue(async () => {
+		const userId = account.user?.id;
+		if (!userId) return;
 		const cursor = loadJson<HistoryCursor>("history", { uploadedFrom: 0, downloadedTo: null });
 		const startedAt = Date.now();
 
@@ -152,7 +154,10 @@ function syncHistory() {
 		}
 		if (after) downloadedTo = after.synced_at;
 
-		saveJson("history", { uploadedFrom: startedAt, downloadedTo } satisfies HistoryCursor);
+		// Not if signed out meanwhile: that removes the account's notes here.
+		if (account.user?.id === userId) {
+			saveJson("history", { uploadedFrom: startedAt, downloadedTo } satisfies HistoryCursor);
+		}
 	});
 }
 
@@ -186,6 +191,7 @@ const purchaseQueue = serial();
 /** Makes this device own what the account owns. */
 function syncPurchases() {
 	return purchaseQueue(async () => {
+		if (!account.user) return;
 		const { data, error } = await supabase.from("purchases").select("item_id, price, purchased_at");
 		if (error) throw error;
 		const purchases = data.map((r) => ({ itemId: r.item_id, price: r.price, purchasedAt: r.purchased_at }));
@@ -461,7 +467,10 @@ function subscribe(userId: string): () => void {
 			if ("id" in payload.new) taskQueue(() => applyTaskRows([payload.new as TaskRow])).catch(failed);
 		})
 		.on("postgres_changes", { event: "INSERT", schema: "public", table: "pomodoros", filter }, (payload) => {
-			mergeRemotePomodoros([payload.new as Tables<"pomodoros">]).catch(failed);
+			const row = payload.new as Tables<"pomodoros">;
+			historyQueue(async () => {
+				if (account.user) await mergeRemotePomodoros([row]);
+			}).catch(failed);
 		})
 		.on("postgres_changes", { event: "*", schema: "public", table: "purchases", filter }, () => {
 			syncPurchases().catch(failed);
@@ -578,6 +587,9 @@ export async function signOutOfAccount({ anyway = false } = {}): Promise<number>
 			if (unsynced > 0) return unsynced;
 		}
 		if (!(await endSession())) return 0;
+		// Let sync jobs already under way finish before clearing, or one could
+		// put the account's data back afterwards. (Later ones see no account.)
+		await Promise.all([taskQueue, historyQueue, purchaseQueue].map((queue) => queue(async () => {})));
 		await taskStore.clear();
 		await invoke("history_clear");
 		await invoke("set_purchases", { purchases: [] });
