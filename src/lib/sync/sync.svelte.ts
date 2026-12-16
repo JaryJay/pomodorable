@@ -281,11 +281,11 @@ function downloadTasks() {
 
 const settingsQueue = serial();
 /**
- * The synced settings as the server has them (as `stable` JSON), to spot local
- * changes; null when it has none. Unknown (undefined) until the first download
- * after signing in: nothing is uploaded before then.
+ * The synced settings as the server has them, to spot changes made here; null
+ * when it has none. Unknown (undefined) until the first download after signing
+ * in: nothing is uploaded before then.
  */
-let settingsOnServer: string | null | undefined;
+let settingsOnServer: Partial<Settings> | null | undefined;
 
 function withoutDeviceSettings(data: Partial<Settings>): Partial<Settings> {
 	const shared = { ...data };
@@ -293,21 +293,42 @@ function withoutDeviceSettings(data: Partial<Settings>): Partial<Settings> {
 	return shared;
 }
 const sharedSettings = () => withoutDeviceSettings($state.snapshot(settings));
+/**
+ * Whether settings here differ from the server's (changes still to upload).
+ * Reads the settings first, so an effect calling this always tracks them.
+ */
+function settingsChangedHere() {
+	const here = stable(sharedSettings());
+	return settingsOnServer !== undefined && here !== stable(settingsOnServer);
+}
 
+/**
+ * Takes the server's settings, except ones changed here and not uploaded yet:
+ * those are newer, and go up next. (So the echo of this device's own upload
+ * can't undo a change made since.)
+ */
 function applySettings(data: Partial<Settings>) {
-	Object.assign(settings, withoutDeviceSettings(data));
-	settingsOnServer = stable(sharedSettings());
+	const incoming = withoutDeviceSettings(data);
+	const before = settingsOnServer ?? {};
+	const here = sharedSettings();
+	const taken = Object.fromEntries(
+		Object.entries(incoming).filter(
+			([key]) => settingsOnServer === undefined || stable(here[key as keyof Settings]) === stable(before[key as keyof Settings]),
+		),
+	);
+	Object.assign(settings, taken);
+	settingsOnServer = incoming;
 }
 
 function uploadSettings() {
 	return settingsQueue(async () => {
-		if (!account.user || settingsOnServer === undefined) return;
+		if (!account.user || !settingsChangedHere()) return;
 		const data = sharedSettings();
-		const key = stable(data);
-		if (key === settingsOnServer) return;
+		// What the server will have; its echo then finds nothing to change.
+		// (If this fails, "settingsPending" makes the retry upload again.)
+		settingsOnServer = data;
 		const { error } = await supabase.from("settings").upsert({ data: data as NonNullable<Json> }, { onConflict: "user_id" });
 		if (error) throw error;
-		settingsOnServer = key;
 		saveJson("settingsPending", false);
 		succeeded();
 	});
@@ -319,8 +340,12 @@ function downloadSettings() {
 		const { data, error } = await supabase.from("settings").select("data").maybeSingle();
 		if (error) throw error;
 		const remote = data?.data as Partial<Settings> | undefined;
-		if (remote && !loadJson("settingsPending", false)) applySettings(remote);
-		else settingsOnServer = remote ? stable(withoutDeviceSettings(remote)) : null;
+		if (remote && !loadJson("settingsPending", false)) {
+			settingsOnServer = undefined; // all of the account's win
+			applySettings(remote);
+		} else {
+			settingsOnServer = remote ? withoutDeviceSettings(remote) : null;
+		}
 	}).then(() => uploadSettings());
 }
 
@@ -479,8 +504,7 @@ export function startSync(): () => void {
 			// Settings go up shortly after they change.
 			let settingsTimer: ReturnType<typeof setTimeout> | undefined;
 			$effect(() => {
-				const key = stable(sharedSettings());
-				if (!account.user || settingsOnServer === undefined || key === settingsOnServer) return;
+				if (!account.user || !settingsChangedHere()) return;
 				saveJson("settingsPending", true);
 				clearTimeout(settingsTimer);
 				settingsTimer = setTimeout(() => uploadSettings().catch(failed), 800);
@@ -562,8 +586,7 @@ async function unsyncedChanges(): Promise<number> {
 	const history = (await invoke<HistoryEntry[]>("get_history")).filter(
 		(e) => Date.parse(e.completedAt) > uploadedFrom,
 	);
-	const settingsChanged = settingsOnServer !== undefined && stable(sharedSettings()) !== settingsOnServer;
-	return tasks.upserts.length + tasks.deletes.length + history.length + (settingsChanged ? 1 : 0);
+	return tasks.upserts.length + tasks.deletes.length + history.length + (settingsChangedHere() ? 1 : 0);
 }
 
 /** Removes what older versions kept in localStorage for task sync (it's in the tasks file now). */
