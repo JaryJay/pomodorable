@@ -6,7 +6,7 @@
 	import MaterialSymbolsCheckRounded from "~icons/material-symbols/check-rounded";
 	import MaterialSymbolsVolumeUpOutline from "~icons/material-symbols/volume-up-outline";
 	import { settings } from "./appSettings.svelte";
-	import { buy, catalog, loadPrices, refreshWallet, owns, rewards, shop, type ItemKind, type ShopItem } from "./rewards.svelte";
+	import { buy, catalog, loadShop, refreshWallet, owns, rewards, shop, type ItemKind, type ShopItem } from "./rewards.svelte";
 	import XpBar from "./XpBar.svelte";
 	import { account } from "./sync/account.svelte";
 
@@ -50,13 +50,13 @@
 		refreshWallet().catch(console.error);
 	});
 
-	// Prices, while it's open: again whenever what's owned changes (a purchase
-	// on another device raises them too).
+	// What's for sale and what it costs, while it's open: again whenever what's
+	// owned changes (a purchase on another device raises the prices too).
 	$effect(() => {
 		if (!open) return;
 		void rewards.wallet?.owned.length;
 		void account.user?.id;
-		loadPrices();
+		loadShop();
 	});
 </script>
 
@@ -106,7 +106,7 @@
 						<p class="text-sm text-white/70">{section.hint}</p>
 					</div>
 					<div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
-						{#each catalog.filter((i) => i.kind === section.kind) as item (item.id)}
+						{#each catalog().filter((i) => i.kind === section.kind) as item (item.id)}
 							{@const owned = owns(item)}
 							{@const equipped = owned && isEquipped(item)}
 							{@const price = shop.prices?.[item.id]}
@@ -118,11 +118,16 @@
 								{#if item.kind === "theme"}
 									<div class="flex h-12 overflow-hidden rounded-xs">
 										{#each [200, 300, 400, 600, 900] as shade (shade)}
-											<div class="flex-1" style="background: var(--color-{item.value}-{shade})"></div>
+											<div class="flex-1" style:background={item.look?.colors?.[shade]}></div>
 										{/each}
 									</div>
 								{:else if item.kind === "background"}
-									<div class="bg-swatch h-12 rounded-xs bg-cover bg-center" data-bg={item.value}></div>
+									<div
+										class="bg-swatch h-12 rounded-xs bg-cover bg-center"
+										data-bg={item.look ? undefined : item.value}
+										style:background-image={item.look?.image}
+										style:background-size={item.look?.size}
+									></div>
 								{:else}
 									<button
 										onclick={() => preview(item)}

@@ -155,16 +155,28 @@ export type Database = {
       shop_items: {
         Row: {
           id: string
+          kind: string
+          look: Json | null
+          name: string
           price: number
+          sort: number
         }
         ComputedFields: never
         Insert: {
           id: string
+          kind: string
+          look?: Json | null
+          name: string
           price: number
+          sort?: number
         }
         Update: {
           id?: string
+          kind?: string
+          look?: Json | null
+          name?: string
           price?: number
+          sort?: number
         }
         Relationships: []
       }
@@ -189,6 +201,17 @@ export type Database = {
       }
       push_pomodoros: { Args: { rows: Json }; Returns: undefined }
       push_records: { Args: { rows: Json }; Returns: undefined }
+      shop_catalog: {
+        Args: Record<PropertyKey, never>
+        Returns: {
+          item_id: string
+          kind: string
+          look: Json
+          name: string
+          price: number
+          sort: number
+        }[]
+      }
       shop_prices: {
         Args: Record<PropertyKey, never>
         Returns: {
