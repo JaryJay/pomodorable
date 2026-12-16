@@ -6,9 +6,14 @@ import type { Task } from "../tasks";
  * Each device keeps a snapshot: for every task id, the row as the server last
  * had it, as far as this device knows (its content, and its position apart).
  * A task that differs from its snapshot was changed here and gets uploaded.
- * Rows from the server replace a task unless its content has changes of its
- * own still to upload (newest change wins, and those are newer). Deletions
- * win. Order is each task's position: its index in the list when last saved.
+ * Rows from the server replace a task's content unless it has changes of its
+ * own still to upload (newest change wins, and those are newer), and likewise
+ * its position. Deletions win.
+ *
+ * Order: each task has a position, a number that only has to sort right.
+ * Moving a task gives it a position between its new neighbors and leaves the
+ * rest alone, so a move uploads one row and two devices' moves combine
+ * (see `assignPositions`).
  *
  * Deletions made here are recorded as they happen (`deleted`), never inferred
  * from a task being missing: a list that's missing tasks (an older file, a
@@ -88,14 +93,61 @@ export function localChanges(
 ): { upserts: TaskRow[]; deletes: number[] } {
 	const upserts: TaskRow[] = [];
 	const present = new Set<string>();
+	const positions = assignPositions(tasks.map((t) => snapshot[t.id]?.position));
 	tasks.forEach((task, i) => {
-		const row = toRow(task, i);
+		const row = toRow(task, positions[i]);
 		present.add(String(task.id));
 		const known = snapshot[task.id];
-		if (known?.content !== rowKey(row) || known.position !== i) upserts.push(row);
+		if (known?.content !== rowKey(row) || known.position !== row.position) upserts.push(row);
 	});
 	const deletes = [...deleted].filter((id) => !present.has(String(id)));
 	return { upserts, deletes };
+}
+
+/**
+ * Positions for a list in order, given the positions its tasks had (none for
+ * new ones). The most tasks that are still in order keep theirs; the others
+ * (moved or new) get one between their neighbors.
+ */
+export function assignPositions(known: (number | undefined)[]): number[] {
+	// The longest run (not necessarily adjacent) of known positions in increasing order.
+	const n = known.length;
+	const length = new Array<number>(n).fill(0);
+	const previous = new Array<number>(n).fill(-1);
+	let end = -1;
+	for (let i = 0; i < n; i++) {
+		const p = known[i];
+		if (p === undefined) continue;
+		length[i] = 1;
+		for (let j = 0; j < i; j++) {
+			const q = known[j];
+			if (q !== undefined && q < p && length[j] + 1 > length[i]) {
+				length[i] = length[j] + 1;
+				previous[i] = j;
+			}
+		}
+		if (end === -1 || length[i] > length[end]) end = i;
+	}
+	const positions: (number | undefined)[] = new Array(n).fill(undefined);
+	for (let i = end; i !== -1; i = previous[i]) positions[i] = known[i];
+
+	// Spread each gap's tasks evenly between the positions around it.
+	for (let i = 0; i < n; ) {
+		if (positions[i] !== undefined) {
+			i++;
+			continue;
+		}
+		let j = i;
+		while (j < n && positions[j] === undefined) j++;
+		const count = j - i;
+		const before = positions[i - 1];
+		const after = positions[j];
+		const low = before ?? (after !== undefined ? after - count - 1 : -1);
+		const high = after ?? low + count + 1;
+		for (let k = 0; k < count; k++) positions[i + k] = low + ((high - low) * (k + 1)) / (count + 1);
+		i = j;
+	}
+	return positions as number[];
 }
 
 /** The snapshot once uploading those changes has succeeded. */
@@ -118,9 +170,10 @@ export function mergeRemote(
 	deleted: ReadonlySet<number> = new Set(),
 ): { tasks: Task[]; snapshot: Snapshot; changed: boolean } {
 	const next = { ...snapshot };
-	// Position of each task: its index here, or the server's for rows taken from it.
+	// Each task's position here: the server's, or a new one for tasks moved or added here.
+	const positions = assignPositions(tasks.map((t) => snapshot[t.id]?.position));
 	const entries = new Map<number, { task: Task; position: number }>(
-		tasks.map((task, i) => [task.id, { task, position: i }]),
+		tasks.map((task, i) => [task.id, { task, position: positions[i] }]),
 	);
 	let changed = false;
 
@@ -150,17 +203,20 @@ export function mergeRemote(
 			continue;
 		}
 
+		// Take theirs, unless this device has a change of its own still to
+		// upload, which is newer. That's decided for content and position apart,
+		// so an edit there and a move here both survive.
+		// (A task with no snapshot was never synced: this device's version counts as an edit.)
 		const localContent = rowKey(toRow(local.task, local.position));
-		if (localContent === remote.content || known?.content === localContent) {
-			// Same, or no edits of our own to upload: take theirs, position included.
-			if (localContent !== remote.content) {
-				local.task = fromRow(row);
-				changed = true;
-			}
-			local.position = remote.position;
-			next[id] = remote;
+		const editedHere = known?.content !== localContent;
+		if (localContent !== remote.content && !editedHere) {
+			local.task = fromRow(row);
+			changed = true;
 		}
-		// Otherwise our own newer edit wins and gets uploaded.
+		const movedHere = known !== undefined && known.position !== local.position;
+		if (!movedHere) local.position = remote.position;
+		// The snapshot is what the server has; whatever differs is still to upload.
+		next[id] = remote;
 	}
 
 	let merged = [...entries.values()]
