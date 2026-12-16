@@ -20,6 +20,32 @@ A desktop pomodoro timer that lives in your menu bar.
 Built with [Tauri 2](https://v2.tauri.app), [Svelte 5](https://svelte.dev),
 [Tailwind CSS 4](https://tailwindcss.com) and [bits-ui](https://bits-ui.com).
 
+## Installation
+
+Download the installer for your computer from the
+[latest release](https://github.com/JaryJay/pomodorable/releases/latest).
+
+The app isn't signed yet, so macOS and Windows will warn you that they don't
+know who made it the first time you open it. Here's how to get past that.
+
+### macOS
+
+1. Download the `.dmg` (one file works on both Apple Silicon and Intel Macs).
+2. Open it and drag **Pomodorable** into **Applications**.
+3. Open Pomodorable. macOS says it can't check the app for malicious software;
+   click **Done**.
+4. Open **System Settings › Privacy & Security**, scroll down to the message
+   about Pomodorable, and click **Open Anyway**. Confirm with your password.
+
+After that it opens normally.
+
+### Windows
+
+1. Download the `-setup.exe` (or the `.msi`, if you prefer it).
+2. Run it. If Windows SmartScreen says it protected your PC, click
+   **More info**, then **Run anyway**.
+3. Follow the installer.
+
 ## Development
 
 Requirements: [Node.js](https://nodejs.org), [pnpm](https://pnpm.io)
