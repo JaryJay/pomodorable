@@ -1,24 +1,15 @@
 <script lang="ts">
-    import { invoke } from "@tauri-apps/api/core";
-    import { listen } from "@tauri-apps/api/event";
     import { onMount, tick } from "svelte";
     import TaskCard from "./TaskCard.svelte";
     import MaterialSymbolsAddRounded from "~icons/material-symbols/add-rounded";
-    import { newTaskId, parseTaskText, type CalendarChange, type Task } from "./tasks";
-    import { attachTaskList, tasksChanged } from "./sync/sync.svelte";
-    import type { PomodoroCompleted } from "./timer";
-    import { settings } from "./appSettings.svelte";
+    import { newTaskId, parseTaskText, type Task } from "./tasks";
+    import { taskStore } from "./taskStore.svelte";
     import { History } from "./history";
     import { ariaKeys, hint, matches, matchIndex } from "./shortcuts";
 
     const UNDO_TOAST_MS = 5000;
 
     let draggedTaskIndex: number = $state(-1);
-    let tasks: Task[] = $state([]);
-    /** The top task is the current one: finished pomodoros count toward it. */
-    const currentTask = $derived(tasks[0] ?? null);
-    /** Set once saved tasks and the timer's current task have been restored. */
-    let loaded = $state(false);
     let newTaskName = $state("");
     /** Undo/redo for the user's own edits (not calendar sync or pomodoro counts). */
     const history = new History();
@@ -30,155 +21,26 @@
     let listElement: HTMLDivElement;
     let addInput: HTMLTextAreaElement;
 
-    async function loadUserSettings() {
-        try {
-            const result = await invoke<string>("load_tasks");
-            if (result) tasks = JSON.parse(result) as Task[];
-        } catch (error) {
-            console.error(error);
-        }
-    }
+    onMount(() => taskStore.start());
 
-    /** Saves the list to disk (and uploads it to the account, if signed in, once written). */
-    function save(): Promise<void> {
-        const data = $state.snapshot(tasks);
-        const saved = invoke("save_data", { data: JSON.stringify(data) }).then(() => data);
-        saved.catch(console.error);
-        reportLinkedEvents();
-        tasksChanged(saved);
-        return saved.then(() => {});
-    }
-
-    /** Tells the Rust side which calendar events have tasks, so it can sync renames and deletes. */
-    function reportLinkedEvents() {
-        const events = Object.fromEntries(
-            tasks
-                .filter((t) => t.calendarEventId)
-                .map((t) => [t.calendarEventId, t.calendarEventName ?? t.name]),
-        );
-        invoke("set_linked_calendar_events", { events }).catch(console.error);
-    }
-
-    /**
-     * Pomodoros that fit in the time left in an event (all of it if it hasn't
-     * started), counting pomodoro time only, no breaks. At least 1.
-     */
-    function estimateFromRemaining(start: string, end: string): number {
-        const minutes = (Date.parse(end) - Math.max(Date.parse(start), Date.now())) / 60_000;
-        return Math.max(1, Math.ceil(minutes / settings.pomodoroMinutes));
-    }
-
-    /** Applies changes the Rust side queued from Google Calendar. */
-    async function pullCalendarChanges() {
-        let changes: CalendarChange[];
-        try {
-            changes = await invoke<CalendarChange[]>("take_calendar_changes");
-        } catch (error) {
-            console.error(error);
-            return;
-        }
-        if (changes.length === 0) return;
-
-        changes.forEach((change, i) => {
-            const task = tasks.find((t) => t.calendarEventId === change.eventId);
-            switch (change.kind) {
-                case "created":
-                    if (task) return;
-                    tasks.push({
-                        id: newTaskId() + i,
-                        name: change.name,
-                        description: change.notes,
-                        estimatedPomodoros: estimateFromRemaining(change.start, change.end),
-                        completedPomodoros: 0,
-                        done: false,
-                        calendarEventId: change.eventId,
-                        calendarEventName: change.name,
-                        calendarEventUrl: change.url ?? undefined,
-                    });
-                    break;
-                case "renamed":
-                    if (!task) return;
-                    // Keep names the user changed themselves.
-                    if (task.name === (task.calendarEventName ?? task.name)) {
-                        task.name = change.name;
-                    }
-                    task.calendarEventName = change.name;
-                    break;
-                case "deleted":
-                    if (!task) return;
-                    tasks = tasks.filter((t) => t !== task);
-                    break;
-            }
-        });
-        save();
-    }
-
-    /** Credits a finished pomodoro to the task it ran for. */
-    function onPomodoroCompleted(completed: PomodoroCompleted) {
-        const task = completed.taskId === null ? undefined : findTask(completed.taskId);
-        if (!task) return;
-        task.completedPomodoros++;
-        save();
-    }
-
-    // Tell the timer which task pomodoros count toward (also used for history).
-    // It's credited to whichever task is on top when the pomodoro ends.
-    $effect(() => {
-        if (!loaded) return;
-        const task = currentTask ? { id: currentTask.id, name: currentTask.name } : null;
-        invoke("timer_set_current_task", { task }).catch(console.error);
-    });
-
-    onMount(() => {
-        const unlisteners: (() => void)[] = [];
-        let destroyed = false;
-        (async () => {
-            await loadUserSettings();
-            loaded = true;
-            // Signed in, other devices' changes come in through here.
-            attachTaskList({
-                get: () => tasks,
-                set: (next) => {
-                    tasks = next;
-                    return save();
-                },
-            });
-
-            // Listen before the first pull so no queued task is missed.
-            for (const stop of await Promise.all([
-                listen("calendar-tasks-pending", pullCalendarChanges),
-                listen<PomodoroCompleted>("pomodoro-completed", (event) => onPomodoroCompleted(event.payload)),
-            ])) {
-                if (destroyed) stop();
-                else unlisteners.push(stop);
-            }
-            if (destroyed) return;
-            reportLinkedEvents();
-            await pullCalendarChanges();
-        })().catch(console.error);
-
-        return () => {
-            destroyed = true;
-            unlisteners.forEach((stop) => stop());
-        };
-    });
+    const save = () => taskStore.save();
 
     // --- Editing helpers. They find tasks by ID, so undo still works after
     // calendar sync or other edits have changed the list in between.
 
-    const findTask = (id: number) => tasks.find((t) => t.id === id);
+    const findTask = (id: number) => taskStore.tasks.find((t) => t.id === id);
 
     function insertTask(task: Task, index: number) {
-        tasks.splice(Math.min(index, tasks.length), 0, task);
+        taskStore.tasks.splice(Math.min(index, taskStore.tasks.length), 0, task);
     }
 
     function removeTask(id: number) {
-        tasks = tasks.filter((t) => t.id !== id);
+        taskStore.tasks = taskStore.tasks.filter((t) => t.id !== id);
     }
 
     function applyOrder(ids: number[]) {
         const ordered = ids.map(findTask).filter((t): t is Task => !!t);
-        tasks = [...ordered, ...tasks.filter((t) => !ids.includes(t.id))];
+        taskStore.tasks = [...ordered, ...taskStore.tasks.filter((t) => !ids.includes(t.id))];
     }
 
     /** Records an action for undo and saves. */
@@ -203,7 +65,7 @@
             completedPomodoros: 0,
             done: false,
         };
-        const index = tasks.length;
+        const index = taskStore.tasks.length;
         insertTask(task, index);
         newTaskName = ""; // the input keeps focus for the next task
         commit(
@@ -222,13 +84,13 @@
 
     /** Moves a task by `delta` places, undoably; ±Infinity moves it to the top or bottom. */
     function moveTask(index: number, delta: number, { focus = true }: { focus?: boolean } = {}) {
-        const target = Math.max(0, Math.min(tasks.length - 1, index + delta));
+        const target = Math.max(0, Math.min(taskStore.tasks.length - 1, index + delta));
         if (target === index) return;
-        const before = tasks.map((t) => t.id);
-        const reordered = [...tasks];
+        const before = taskStore.tasks.map((t) => t.id);
+        const reordered = [...taskStore.tasks];
         reordered.splice(target, 0, ...reordered.splice(index, 1));
-        tasks = reordered;
-        const after = tasks.map((t) => t.id);
+        taskStore.tasks = reordered;
+        const after = taskStore.tasks.map((t) => t.id);
         commit(
             () => applyOrder(before),
             () => applyOrder(after),
@@ -241,9 +103,9 @@
         if (matches(event, "addTask") && !event.isComposing) {
             event.preventDefault();
             event.currentTarget.form?.requestSubmit();
-        } else if (matches(event, "toLastTask") && newTaskName === "" && tasks.length > 0) {
+        } else if (matches(event, "toLastTask") && newTaskName === "" && taskStore.tasks.length > 0) {
             event.preventDefault();
-            focusCard(tasks.length - 1);
+            focusCard(taskStore.tasks.length - 1);
         } else if (matches(event, "clear") && newTaskName !== "") {
             event.preventDefault();
             newTaskName = "";
@@ -255,7 +117,7 @@
         index: number,
         { keyboard, verb = "Deleted" }: { keyboard: boolean; verb?: "Deleted" | "Completed" },
     ) {
-        const snapshot = $state.snapshot(tasks[index]) as Task;
+        const snapshot = $state.snapshot(taskStore.tasks[index]) as Task;
         removeTask(snapshot.id);
         commit(
             () => insertTask(structuredClone(snapshot), index),
@@ -267,7 +129,7 @@
         toastTimer = setTimeout(() => (recentlyRemoved = null), UNDO_TOAST_MS);
 
         // Keep keyboard users on the list: focus the task that took its place.
-        if (keyboard) focusCard(Math.min(index, tasks.length - 1));
+        if (keyboard) focusCard(Math.min(index, taskStore.tasks.length - 1));
     }
 
     function updateTask(id: number, patch: Partial<Task>) {
@@ -285,13 +147,13 @@
 
     function onDragStart(index: number) {
         draggedTaskIndex = index;
-        orderBeforeDrag = tasks.map((t) => t.id);
+        orderBeforeDrag = taskStore.tasks.map((t) => t.id);
     }
 
     function onDragEnd() {
         draggedTaskIndex = -1;
         const before = orderBeforeDrag;
-        const after = tasks.map((t) => t.id);
+        const after = taskStore.tasks.map((t) => t.id);
         if (before.join() === after.join()) return;
         commit(
             () => applyOrder(before),
@@ -339,18 +201,18 @@
         if (draggedTaskIndex == -1) return;
         // Move the dragged task to the new position
         if (draggedTaskIndex < i) {
-            tasks = [
-                ...tasks.slice(0, draggedTaskIndex),
-                ...tasks.slice(draggedTaskIndex + 1, i + 1),
-                tasks[draggedTaskIndex],
-                ...tasks.slice(i + 1),
+            taskStore.tasks = [
+                ...taskStore.tasks.slice(0, draggedTaskIndex),
+                ...taskStore.tasks.slice(draggedTaskIndex + 1, i + 1),
+                taskStore.tasks[draggedTaskIndex],
+                ...taskStore.tasks.slice(i + 1),
             ];
         } else if (draggedTaskIndex > i) {
-            tasks = [
-                ...tasks.slice(0, i),
-                tasks[draggedTaskIndex],
-                ...tasks.slice(i, draggedTaskIndex),
-                ...tasks.slice(draggedTaskIndex + 1),
+            taskStore.tasks = [
+                ...taskStore.tasks.slice(0, i),
+                taskStore.tasks[draggedTaskIndex],
+                ...taskStore.tasks.slice(i, draggedTaskIndex),
+                ...taskStore.tasks.slice(draggedTaskIndex + 1),
             ];
         }
         draggedTaskIndex = i;
@@ -370,7 +232,7 @@
         ondragover={(event) => event.preventDefault()}
         ondragenter={(event) => event.preventDefault()}
     >
-        {#each tasks as task, i (task.id)}
+        {#each taskStore.tasks as task, i (task.id)}
             {#if i === 0 || i === 1}
                 <!-- Cards announce "current task" themselves; this is for the eye. -->
                 <div aria-hidden="true" class="px-1 pt-1 text-xs font-semibold uppercase tracking-wider text-white/60">
@@ -378,7 +240,7 @@
                 </div>
             {/if}
             <TaskCard
-                bind:task={tasks[i]}
+                bind:task={taskStore.tasks[i]}
                 current={i === 0}
                 dragged={draggedTaskIndex == i}
                 onupdate={(patch) => updateTask(task.id, patch)}

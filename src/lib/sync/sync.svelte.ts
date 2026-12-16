@@ -1,11 +1,11 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { RealtimeChannel } from "@supabase/supabase-js";
-import type { Task } from "../tasks";
+import { taskStore } from "../taskStore.svelte";
 import { settings, type Settings } from "../appSettings.svelte";
 import { account } from "./account.svelte";
 import { supabase } from "./supabase";
-import { afterUpload, localChanges, mergeRemote, type Snapshot, type TaskRow } from "./taskMerge";
+import { afterUpload, localChanges, mergeRemote, type TaskRow } from "./taskMerge";
 
 /**
  * Keeps a signed-in user's devices in step. Everything still lives on the
@@ -190,83 +190,32 @@ export async function buyForAccount(itemId: string) {
 }
 
 // --- Tasks ----------------------------------------------------------------------
+// The task store saves what sync knows (see taskMerge.ts) together with the
+// tasks, so this only works out what to send and what to apply.
 
-/** How the task list lets sync read and replace it (TaskList.svelte registers). */
-export interface TaskListHandle {
-	get(): Task[];
-	/** Replaces the list with changes from other devices; resolves once it's saved to disk. */
-	set(tasks: Task[]): Promise<void>;
-}
-
-let taskList: TaskListHandle | null = null;
 const taskQueue = serial();
 let taskUploadTimer: ReturnType<typeof setTimeout> | undefined;
 
-export function attachTaskList(handle: TaskListHandle) {
-	taskList = handle;
-	// It was just loaded from disk, so as it stands it's saved, and it's what
-	// later saves are compared with to see what was deleted.
-	const loaded = $state.snapshot(handle.get());
-	savedTasks ??= Promise.resolve(loaded);
-	savedIds = new Set(loaded.map((t) => t.id));
-	if (account.user) downloadTasks().catch(failed);
-}
-
-/**
- * The list as last written to disk. Uploads use this, never the list in memory:
- * recording "the server has this task" for a task that isn't saved here yet
- * would, after a reload or crash, leave the two out of step.
- */
-let savedTasks: Promise<Task[]> | null = null;
-/** Ids in the list as last saved, to see which tasks each save removes. */
-let savedIds: Set<number> | null = null;
-/** Each save's removals are worked out in order. */
-let saveChain: Promise<unknown> = Promise.resolve();
-/** Set while applying other devices' changes, whose removals aren't ours to upload. */
-let applyingRemote = false;
-
-/**
- * Tasks deleted on this device whose deletion hasn't reached the server yet.
- * Kept for the device (not per account), so deleting while signed out counts.
- */
-const PENDING_DELETES_KEY = "pomodorable.sync.pendingDeletes";
-const pendingDeletes = (): Set<number> => {
-	try {
-		return new Set(JSON.parse(localStorage.getItem(PENDING_DELETES_KEY) ?? "[]"));
-	} catch {
-		return new Set();
-	}
-};
-const setPendingDeletes = (ids: Set<number>) => localStorage.setItem(PENDING_DELETES_KEY, JSON.stringify([...ids]));
-
-/** Called with every local save: records deletions, and uploads shortly after it's written (coalesced). */
-export function tasksChanged(saved: Promise<Task[]>) {
-	savedTasks = saved;
-	const fromRemote = applyingRemote;
-	saveChain = saveChain
-		.then(() => saved)
-		.then((tasks) => {
-			const ids = new Set(tasks.map((t) => t.id));
-			if (savedIds && !fromRemote) {
-				const removed = [...savedIds].filter((id) => !ids.has(id));
-				if (removed.length) setPendingDeletes(new Set([...pendingDeletes(), ...removed]));
-			}
-			savedIds = ids;
-		})
-		.catch(() => {});
+// Upload shortly after each local change (coalesced).
+taskStore.onLocalChange = () => {
 	if (!account.user) return;
 	clearTimeout(taskUploadTimer);
 	taskUploadTimer = setTimeout(() => uploadTasks().catch(failed), 400);
+};
+
+/** Waits for the tasks to load and ties their sync state to the account. False when signed out. */
+async function tasksForAccount(): Promise<boolean> {
+	await taskStore.ready;
+	if (!account.user) return false;
+	await taskStore.useAccount(account.user.id);
+	return true;
 }
 
 function uploadTasks() {
 	return taskQueue(async () => {
-		if (!taskList || !account.user || !savedTasks) return;
-		const tasks = await savedTasks.catch(() => null);
-		if (!tasks) return; // not saved: don't claim anything about it
-		await saveChain; // deletions recorded
-		const snapshot = loadJson<Snapshot>("tasks", {});
-		const { upserts, deletes } = localChanges(tasks, snapshot, pendingDeletes());
+		if (!(await tasksForAccount())) return;
+		const { synced, deleted } = taskStore.sync;
+		const { upserts, deletes } = localChanges($state.snapshot(taskStore.tasks), synced, new Set(deleted));
 		if (!upserts.length && !deletes.length) return;
 		if (upserts.length) {
 			const { error } = await supabase.from("tasks").upsert(
@@ -282,39 +231,33 @@ function uploadTasks() {
 				.in("id", deletes);
 			if (error) throw error;
 		}
-		saveJson("tasks", afterUpload(snapshot, upserts, deletes));
-		const pending = pendingDeletes();
-		deletes.forEach((id) => pending.delete(id));
-		setPendingDeletes(pending);
+		// Read the state again: the list may have changed while uploading.
+		const now = taskStore.sync;
+		await taskStore.applySync({
+			...now,
+			synced: afterUpload(now.synced, upserts, deletes),
+			deleted: now.deleted.filter((id) => !deletes.includes(id)),
+		});
 		succeeded();
 	});
 }
 
+/** Merges rows from the server into the list. */
 async function applyTaskRows(rows: TaskRow[]) {
-	if (!taskList) return;
-	const pending = pendingDeletes();
-	const merged = mergeRemote($state.snapshot(taskList.get()), loadJson<Snapshot>("tasks", {}), rows, pending);
-	// Save the list before recording what the server has, so the two never
-	// disagree about a task this device doesn't have yet.
-	if (merged.changed) {
-		applyingRemote = true;
-		const saved = taskList.set(merged.tasks);
-		applyingRemote = false;
-		await saved;
-	}
-	saveJson("tasks", merged.snapshot);
+	if (!(await tasksForAccount())) return;
+	const sync = taskStore.sync;
+	const merged = mergeRemote($state.snapshot(taskStore.tasks), sync.synced, rows, new Set(sync.deleted));
 	// Deleted on the server already: nothing left to upload for those.
-	const gone = rows.filter((r) => r.deleted_at && pending.has(Number(r.id)));
-	if (gone.length) {
-		const now = pendingDeletes();
-		gone.forEach((r) => now.delete(Number(r.id)));
-		setPendingDeletes(now);
-	}
+	const deletedThere = new Set(rows.filter((r) => r.deleted_at).map((r) => Number(r.id)));
+	await taskStore.applySync(
+		{ ...sync, synced: merged.snapshot, deleted: sync.deleted.filter((id) => !deletedThere.has(id)) },
+		merged.changed ? merged.tasks : undefined,
+	);
 }
 
 function downloadTasks() {
 	return taskQueue(async () => {
-		if (!taskList) return;
+		if (!(await tasksForAccount())) return;
 		const { data, error } = await supabase.from("tasks").select("*");
 		if (error) throw error;
 		await applyTaskRows(data as TaskRow[]);
@@ -551,7 +494,7 @@ import.meta.hot?.dispose(() => {
 	clearTimeout(settingsTimer);
 	if (channel) supabase.removeChannel(channel);
 	channel = null;
-	taskList = null;
+	taskStore.onLocalChange = null;
 	stopTimerListener.then((stop) => stop());
 	stopPomodoroListener.then((stop) => stop());
 	window.removeEventListener("online", onOnline);

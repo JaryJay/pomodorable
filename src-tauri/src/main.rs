@@ -132,10 +132,16 @@ fn load_tasks(app_handle: tauri::AppHandle) -> Result<String, String> {
     fs::read_to_string(save_path).map_err(|e| e.to_string())
 }
 
+/// Saves the tasks file. It's written beside the old one and then moved into
+/// place, so a crash mid-save leaves the old file whole, never half a file.
 #[tauri::command]
 fn save_data(app_handle: tauri::AppHandle, data: String) -> Result<(), String> {
     let save_path = resolve_save_path(&app_handle)?;
-    fs::write(save_path, data).map_err(|_| "Could not write to savefile!".to_string())
+    let mut temp = save_path.clone().into_os_string();
+    temp.push(".saving");
+    fs::write(&temp, data)
+        .and_then(|_| fs::rename(&temp, &save_path))
+        .map_err(|_| "Could not write to savefile!".to_string())
 }
 
 #[tauri::command]
