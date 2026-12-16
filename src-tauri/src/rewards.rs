@@ -7,7 +7,7 @@ use std::{fs, path::PathBuf};
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 
 use crate::history::{self, HistoryEntry};
 
@@ -95,7 +95,10 @@ pub fn get_wallet(app: AppHandle) -> Wallet {
 #[tauri::command]
 pub fn set_purchases(app: AppHandle, purchases: Vec<Purchase>) -> Result<Wallet, String> {
     save_purchases(&app, &purchases)?;
-    Ok(wallet_from(&history::get_history(app), &purchases))
+    let wallet = wallet_from(&history::get_history(app.clone()), &purchases);
+    // Tell the frontend, which shows the wallet.
+    let _ = app.emit("wallet-changed", &wallet);
+    Ok(wallet)
 }
 
 #[tauri::command]

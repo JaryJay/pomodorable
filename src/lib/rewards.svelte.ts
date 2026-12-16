@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { settings } from "./appSettings.svelte";
 import { account } from "./sync/account.svelte";
-import { buyForAccount, setWalletListener } from "./sync/sync.svelte";
+import { buyForAccount } from "./sync/sync.svelte";
 
 /**
  * Rewards: XP comes only from finished pomodoros (1 per focused minute, overtime
@@ -116,20 +116,41 @@ const equipped = (kind: ItemKind, value: string) => {
 	return item && owns(item) ? value : catalog.find((i) => i.kind === kind && i.price === 0)!.value;
 };
 
-// Show the equipped theme and background. Until the wallet loads, assume
-// they're owned, so the app doesn't flash the defaults at launch.
-$effect.root(() => {
-	$effect(() => {
-		const check = rewards.wallet !== null;
-		document.documentElement.dataset.theme = check ? equipped("theme", settings.theme) : settings.theme;
-		const app = document.getElementById("app");
-		if (app) app.dataset.bg = check ? equipped("background", settings.background) : settings.background;
-	});
-});
+/**
+ * Keeps the wallet current and shows the equipped theme and background.
+ * Returns a function that stops.
+ */
+export function watchRewards(): () => void {
+	let stopped = false;
+	const stops: (() => void)[] = [];
+	const refresh = () => refreshWallet().catch(console.error);
 
-// Keep the wallet current: load it now, and again after each finished pomodoro.
-refreshWallet().catch(console.error);
-listen("pomodoro-completed", () => refreshWallet().catch(console.error)).catch(console.error);
-// Pomodoros from other devices, and purchases synced from the account.
-listen("history-changed", () => refreshWallet().catch(console.error)).catch(console.error);
-setWalletListener(() => refreshWallet().catch(console.error));
+	// Until the wallet loads, assume the equipped things are owned, so the app
+	// doesn't flash the defaults at launch.
+	stops.push(
+		$effect.root(() => {
+			$effect(() => {
+				const check = rewards.wallet !== null;
+				document.documentElement.dataset.theme = check ? equipped("theme", settings.theme) : settings.theme;
+				const app = document.getElementById("app");
+				if (app) app.dataset.bg = check ? equipped("background", settings.background) : settings.background;
+			});
+		}),
+	);
+
+	refresh();
+	for (const unlisten of [
+		// Pomodoros finished here, and from other devices.
+		listen("pomodoro-completed", refresh),
+		listen("history-changed", refresh),
+		// Purchases synced from the account.
+		listen<Wallet>("wallet-changed", (event) => (rewards.wallet = event.payload)),
+	]) {
+		unlisten.then((stop) => (stopped ? stop() : stops.push(stop)), console.error);
+	}
+
+	return () => {
+		stopped = true;
+		stops.forEach((stop) => stop());
+	};
+}
