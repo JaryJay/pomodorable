@@ -19,6 +19,8 @@ export interface Settings {
 	discordPresence: boolean;
 	/** When a pomodoro's time is up, keep counting until "Take break". */
 	allowOvertime: boolean;
+	/** The most overtime before a pomodoro ends by itself; null: twice the pomodoro. */
+	maxOvertimeMinutes: number | null;
 	/** Accent palette and background, from the shop (see rewards.svelte.ts). */
 	theme: string;
 	background: string;
@@ -41,6 +43,7 @@ const defaults: Settings = {
 	showInMenuBar: true,
 	discordPresence: false,
 	allowOvertime: false,
+	maxOvertimeMinutes: null,
 	theme: "indigo",
 	background: "photo",
 	pomodoroMinutes: 25,
@@ -95,6 +98,7 @@ $effect.root(() => {
 				showInMenuBar: settings.showInMenuBar,
 				discordPresence: settings.discordPresence,
 				allowOvertime: settings.allowOvertime,
+				maxOvertimeMinutes: settings.maxOvertimeMinutes,
 			},
 		}).catch(console.error);
 	});

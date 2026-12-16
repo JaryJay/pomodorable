@@ -8,6 +8,9 @@
 	import { settings, type AutoStart } from "./appSettings.svelte";
 	import { isWindows, trayName } from "./platform";
 
+	/** As in timer.rs: with the longest pomodoro, still within a day. */
+	const MAX_OVERTIME_MINUTES = 20 * 60;
+
 	const autoStartOptions: { value: AutoStart; label: string }[] = [
 		{ value: "always", label: "Always" },
 		{ value: "breaks", label: "Breaks only" },
@@ -76,6 +79,26 @@
 		</div>
 		<Toggle id="allow-overtime" bind:checked={settings.allowOvertime} />
 	</div>
+
+	{#if settings.allowOvertime}
+		<div class="flex items-center justify-between space-x-4">
+			<div>
+				<Label.Root for="max-overtime">Longest overtime</Label.Root>
+				<p class="text-sm text-white/70">
+					Then the pomodoro ends by itself, as if you'd taken a break.
+					{#if settings.maxOvertimeMinutes === null}Twice your pomodoro unless you change it.{:else}
+						<button class="underline hover:text-white" onclick={() => (settings.maxOvertimeMinutes = null)}
+							>Make it twice your pomodoro</button
+						>{/if}
+				</p>
+			</div>
+			<DurationInput
+				id="max-overtime"
+				bind:value={() => settings.maxOvertimeMinutes ?? settings.pomodoroMinutes * 2, (v) => (settings.maxOvertimeMinutes = v)}
+				max={MAX_OVERTIME_MINUTES}
+			/>
+		</div>
+	{/if}
 
 	<div class="flex items-center justify-between space-x-4">
 		<div>

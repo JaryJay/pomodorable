@@ -54,6 +54,10 @@ pub struct TimerConfig {
     /// When a pomodoro's time is up, keep counting (overtime) until "Take break".
     #[serde(default)]
     pub allow_overtime: bool,
+    /// The most overtime a pomodoro can run before it ends by itself, as if
+    /// "Take break" was pressed. None: twice the pomodoro.
+    #[serde(default)]
+    pub max_overtime_minutes: Option<f64>,
 }
 
 fn default_volume() -> f64 {
@@ -77,11 +81,23 @@ impl Default for TimerConfig {
             show_in_menu_bar: true,
             discord_presence: false,
             allow_overtime: false,
+            max_overtime_minutes: None,
         }
     }
 }
 
+/// Overtime can't be set longer than this: with the longest pomodoro, it stays
+/// within a day, the most the account keeps for one pomodoro.
+const MAX_OVERTIME_MINUTES: f64 = 20.0 * 60.0;
+
 impl TimerConfig {
+    /// The most overtime a pomodoro runs: the setting (twice the pomodoro if
+    /// unset), from a minute up to MAX_OVERTIME_MINUTES.
+    fn max_overtime_ms(&self) -> i64 {
+        let minutes = self.max_overtime_minutes.unwrap_or(self.pomodoro_minutes * 2.0);
+        (minutes.clamp(1.0, MAX_OVERTIME_MINUTES) * 60_000.0).round() as i64
+    }
+
     fn duration_ms(&self, phase: Phase) -> i64 {
         let minutes = match phase {
             Phase::Pomodoro => self.pomodoro_minutes,
@@ -211,16 +227,18 @@ impl TimerState {
         self.phase == Phase::Pomodoro && self.config.allow_overtime
     }
 
-    /// How far past its end the pomodoro is (0 if it isn't). Measured from the
-    /// end itself, so turning the setting off mid-overtime still credits it.
+    /// How far past its end the pomodoro is (0 if it isn't), up to the most
+    /// overtime allowed. Measured from the end itself, so turning the setting
+    /// off mid-overtime still credits it.
     fn overtime_ms(&self, now: DateTime<Utc>) -> i64 {
         if self.phase != Phase::Pomodoro {
             return 0;
         }
-        match self.ends_at {
+        let past = match self.ends_at {
             Some(end) => (now - end).num_milliseconds().max(0),
             None => (-self.remaining_ms).max(0),
-        }
+        };
+        past.min(self.config.max_overtime_ms())
     }
 
     fn start(&mut self, now: DateTime<Utc>) {
@@ -265,7 +283,9 @@ impl TimerState {
     fn due(&self, now: DateTime<Utc>) -> Due {
         match self.ends_at {
             Some(end) if now >= end => {
-                if !self.overtime_allowed() {
+                let over = (now - end).num_milliseconds();
+                if !self.overtime_allowed() || over >= self.config.max_overtime_ms() {
+                    // Without overtime, or at its limit: the pomodoro ends.
                     Due::Finish
                 } else if !self.overtime_notified {
                     Due::StartOvertime
@@ -1047,6 +1067,22 @@ mod tests {
         assert_eq!(t.due(at(25 * 60)), Due::Finish);
         assert_eq!(t.remaining_ms(at(26 * 60)), 0);
         assert_eq!(t.overtime_ms(at(25 * 60)), 0);
+    }
+
+    #[test]
+    fn overtime_ends_by_itself_at_its_limit() {
+        let mut t = overtime_timer(); // 25-minute pomodoros: up to 50 minutes over
+        t.start(at(0));
+        t.overtime_notified = true;
+        assert_eq!(t.due(at(75 * 60 - 1)), Due::Nothing);
+        assert_eq!(t.due(at(75 * 60)), Due::Finish);
+        // Asleep through it: no more than the limit counts.
+        assert_eq!(t.overtime_ms(at(48 * 3600)), 50 * 60_000);
+
+        t.config.max_overtime_minutes = Some(10.0);
+        assert_eq!(t.due(at(35 * 60)), Due::Finish);
+        t.config.max_overtime_minutes = Some(1e9);
+        assert_eq!(t.config.max_overtime_ms(), 20 * 3600 * 1000, "never more than 20 hours");
     }
 
     #[test]
