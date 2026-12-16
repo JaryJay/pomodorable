@@ -53,11 +53,10 @@ impl HistoryEntry {
     }
 }
 
-/// Adds the entries not already recorded (by id). Returns how many were new.
-fn append_new(app: &AppHandle, entries: &[HistoryEntry]) -> usize {
-    let Some(path) = history_path(app) else {
-        return 0;
-    };
+/// Adds the entries not already recorded (by id). Returns how many were new,
+/// or why they couldn't be written.
+fn append_new(app: &AppHandle, entries: &[HistoryEntry]) -> Result<usize, String> {
+    let path = history_path(app).ok_or("No place to keep history")?;
     let _writing = WRITING.lock().unwrap_or_else(|e| e.into_inner());
     let mut known: std::collections::HashSet<String> =
         get_history(app.clone()).iter().map(HistoryEntry::sync_id).collect();
@@ -67,37 +66,32 @@ fn append_new(app: &AppHandle, entries: &[HistoryEntry]) -> usize {
         .filter_map(|e| serde_json::to_string(e).ok())
         .collect();
     if lines.is_empty() {
-        return 0;
+        return Ok(0);
     }
-    let result = OpenOptions::new()
+    OpenOptions::new()
         .create(true)
         .append(true)
         .open(path)
-        .and_then(|mut file| lines.iter().try_for_each(|line| writeln!(file, "{line}")));
-    match result {
-        Ok(()) => lines.len(),
-        Err(e) => {
-            eprintln!("Could not record pomodoro history: {e}");
-            0
-        }
-    }
+        .and_then(|mut file| lines.iter().try_for_each(|line| writeln!(file, "{line}")))
+        .map_err(|e| format!("Could not record pomodoro history: {e}"))?;
+    Ok(lines.len())
 }
 
-/// Records a pomodoro this device finished. False if it was already recorded,
-/// e.g. another device finished the same synced pomodoro first.
-pub fn record(app: &AppHandle, entry: &HistoryEntry) -> bool {
-    append_new(app, std::slice::from_ref(entry)) == 1
+/// Records a pomodoro this device finished. Ok(false) if it was already
+/// recorded, e.g. another device finished the same synced pomodoro first.
+pub fn record(app: &AppHandle, entry: &HistoryEntry) -> Result<bool, String> {
+    append_new(app, std::slice::from_ref(entry)).map(|added| added == 1)
 }
 
 /// Adds pomodoros finished on other devices. Returns how many were new, and
 /// tells the frontend ("history-changed") so stats and XP update.
 #[tauri::command]
-pub fn history_merge(app: AppHandle, entries: Vec<HistoryEntry>) -> usize {
-    let added = append_new(&app, &entries);
+pub fn history_merge(app: AppHandle, entries: Vec<HistoryEntry>) -> Result<usize, String> {
+    let added = append_new(&app, &entries)?;
     if added > 0 {
         let _ = app.emit("history-changed", added);
     }
-    added
+    Ok(added)
 }
 
 /// Forgets every recorded pomodoro. Signing out does this: the pomodoros belong

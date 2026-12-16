@@ -669,7 +669,7 @@ pub fn complete_phase(app: &AppHandle, ending: Ending) {
     if let Some(completed) = completed {
         // Already recorded if another device finished this same pomodoro first
         // (its record arrived through sync): then it isn't counted again.
-        let new = crate::history::record(
+        let recorded = crate::history::record(
             app,
             &crate::history::HistoryEntry {
                 id: Some(completed.id.clone()),
@@ -681,6 +681,11 @@ pub fn complete_phase(app: &AppHandle, ending: Ending) {
                 task_name: completed.task_name.clone(),
             },
         );
+        let new = recorded.unwrap_or_else(|e| {
+            // Not saved, but it was finished: still credit it.
+            eprintln!("{e}");
+            true
+        });
         if new {
             let _ = app.emit("pomodoro-completed", completed);
         }
