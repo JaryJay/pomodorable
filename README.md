@@ -1,6 +1,10 @@
 # Pomodorable
 
-A desktop pomodoro timer that lives in your menu bar.
+A desktop pomodoro timer that lives in your menu bar, for macOS and Windows.
+
+<p align="center">
+  <img src="docs/screenshots/main.png" alt="Pomodorable: a running timer above a list of tasks with pomodoro estimates" width="480">
+</p>
 
 - **Timer** with configurable pomodoro, short and long break lengths, auto-start
   rules, and notification sounds. It keeps time from the clock in the Rust side
@@ -14,8 +18,18 @@ A desktop pomodoro timer that lives in your menu bar.
   task and you get a notification. Renames and deletions in Calendar sync to
   the task (Calendar → Pomodorable only).
 - **Stats**: pomodoros and focus time per day, and your top tasks.
+- **Levels and a shop**: every focused minute earns XP, and every XP is also a
+  coin to spend on themes, backgrounds and alarm sounds.
+- **Account and sync** (optional): sign in with Google to keep your tasks,
+  history, settings and purchases on all your computers. Everything works
+  offline and catches up when you're back online.
 - **Discord status** (optional): show what you're focusing on.
 - **Keyboard-first**: press <kbd>?</kbd> in the app to see every shortcut.
+
+<p align="center">
+  <img src="docs/screenshots/stats.png" alt="Stats: pomodoros per day for the last week and the top tasks" width="400">
+  <img src="docs/screenshots/shop.png" alt="Shop: themes and backgrounds, with prices in coins" width="400">
+</p>
 
 Built with [Tauri 2](https://v2.tauri.app), [Svelte 5](https://svelte.dev),
 [Tailwind CSS 4](https://tailwindcss.com) and [bits-ui](https://bits-ui.com).
@@ -62,6 +76,9 @@ cd src-tauri && cargo test   # Rust unit tests
 
 ## Google Calendar setup
 
+Only needed if you build the app yourself: the releases come with this done.
+Open Settings (<kbd>⌘</kbd> <kbd>,</kbd>) and click **Connect**.
+
 Google requires every app that reads your calendar to have its own OAuth
 client. Create one once:
 
@@ -84,15 +101,24 @@ only asks for read-only access to calendar events.
 
 ## Where data lives
 
-On macOS, in `~/Library/Application Support/pomodorable/`:
+On macOS, in `~/Library/Application Support/pomodorable/` (on Windows, in
+`%APPDATA%\pomodorable\`):
 
 | File | Contents |
 |---|---|
-| `save.md` | Tasks (the path is set in `savefilepath.txt`) |
-| `timer_state.json` | Timer state, timer settings and current task |
-| `history.jsonl` | One line per finished pomodoro |
-| `google_token.json` | Google sign-in (only readable by your user) |
+| `profiles/local/` | Your data while signed out |
+| `profiles/<account id>/` | Each account's data on this computer |
+| `profiles/*/records.json` | Tasks and settings |
+| `profiles/*/history.jsonl` | One line per finished pomodoro |
+| `profiles/*/purchases.json` | What you've bought in the shop |
+| `profile.txt` | Which profile is in use |
+| `timer_state.json` | Timer state and this computer's timer settings |
+| `google_token.json` | Google Calendar sign-in (only readable by your user) |
 | `calendar_seen.json` | Calendar events already turned into tasks |
+
+Signing in or out switches profiles rather than moving data around. With an
+account, the data is also kept on the server (Supabase), so it syncs between
+computers.
 
 ## License
 
