@@ -316,6 +316,9 @@ function followAccount(userId: string | null) {
 			await running?.catch(() => {});
 			if (userId && taskStore.profile === LOCAL) await taskStore.save();
 			await taskStore.use(target);
+			// The account's timer, if it has one, over whatever this device's
+			// timer was doing: the account's may be running on another device.
+			if (userId) await applyDeviceState(new Set([TIMER]));
 		}
 		if (userId) syncNow().catch(() => {});
 	});
@@ -336,7 +339,8 @@ async function addSignedOutData(userId: string): Promise<boolean> {
 	}
 	const changed = taskStore.change(userId, (replica) => {
 		appendTasks(replica, local.replica);
-		return replica.merge([...local.replica.all(SETTINGS), ...local.replica.all(TIMER)], { upload: true });
+		// Settings changed signed out carry over; the timer doesn't (see followAccount).
+		return replica.merge(local.replica.all(SETTINGS), { upload: true });
 	});
 	if (!changed) return false;
 	await applyDeviceState(changed);
