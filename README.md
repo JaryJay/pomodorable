@@ -22,14 +22,15 @@ Built with [Tauri 2](https://v2.tauri.app), [Svelte 5](https://svelte.dev),
 
 ## Development
 
-Requirements: [Node.js](https://nodejs.org), [Yarn 1](https://classic.yarnpkg.com)
+Requirements: [Node.js](https://nodejs.org), [pnpm](https://pnpm.io)
 and [Rust](https://rustup.rs).
 
 ```sh
-yarn install
-yarn tauri dev      # run the app with hot reload
-yarn tauri build    # build installers into src-tauri/target/release/bundle
-yarn check          # type-check the frontend
+pnpm install
+pnpm tauri dev      # run the app with hot reload
+pnpm tauri build    # build installers into src-tauri/target/release/bundle
+pnpm check          # type-check the frontend
+pnpm test           # sync tests
 cd src-tauri && cargo test   # Rust unit tests
 ```
 

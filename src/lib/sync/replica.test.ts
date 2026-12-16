@@ -246,7 +246,7 @@ function simulate(seed: number) {
 }
 
 describe("simulated devices", () => {
-	// More with SYNC_RUNS=20000 yarn test.
+	// More with SYNC_RUNS=20000 pnpm test.
 	const env = (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env;
 	const runs = Number(env?.SYNC_RUNS ?? 2000);
 	test(`${runs} random histories all converge`, () => {
