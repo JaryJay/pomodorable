@@ -56,13 +56,20 @@ function sharedSettings(): Record<string, Value> {
  */
 async function recordDeviceState(): Promise<boolean> {
 	const replica = taskStore.data.replica;
+	const timerStamp = () => replica.get(TIMER, TIMER)?.fields.state?.t;
+	const before = timerStamp();
 	const timer = await invoke<Value>("timer_get_synced");
 	const put = (kind: string, values: Record<string, Value>) =>
 		replica.get(kind, kind) ? replica.set(kind, kind, values) : replica.seed(kind, kind, values);
 	const settingsChanged = put(SETTINGS, sharedSettings());
-	const timerChanged = put(TIMER, { state: timer });
+	// If another device's timer arrived while this one's was being read, this
+	// device is about to take it: recording the old one now would undo it.
+	const timerChanged = !applyingTimer && timerStamp() === before && put(TIMER, { state: timer });
 	return settingsChanged || timerChanged;
 }
+
+/** Set while a timer from another device is being applied here. */
+let applyingTimer = false;
 
 /** Applies the profile's settings and timer records to the device. */
 async function applyDeviceState(changed: Set<string>) {
@@ -77,9 +84,14 @@ async function applyDeviceState(changed: Set<string>) {
 		if (stable({ ...sharedSettings(), ...values }) !== stable(sharedSettings())) Object.assign(settings, values);
 	}
 	if (changed.has(TIMER)) {
-		const state = replica.value(TIMER, TIMER, "state");
-		if (state && stable(state) !== stable(await invoke<Value>("timer_get_synced"))) {
-			await invoke("timer_apply_synced", { synced: state });
+		applyingTimer = true;
+		try {
+			const state = replica.value(TIMER, TIMER, "state");
+			if (state && stable(state) !== stable(await invoke<Value>("timer_get_synced"))) {
+				await invoke("timer_apply_synced", { synced: state });
+			}
+		} finally {
+			applyingTimer = false;
 		}
 	}
 }
