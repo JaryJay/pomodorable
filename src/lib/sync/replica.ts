@@ -44,7 +44,34 @@ export function stable(value: unknown): string {
 export function wins(incoming: Field, current: Field | undefined): boolean {
 	if (!current) return true;
 	if (incoming.t !== current.t) return incoming.t > current.t;
-	return stable(incoming.v) > stable(current.v);
+	return compareBytes(pgText(incoming.v), pgText(current.v)) > 0;
+}
+
+const utf8 = new TextEncoder();
+
+/** Compares strings by their UTF-8 bytes, as Postgres's "C" collation does. */
+function compareBytes(a: string, b: string): number {
+	const x = utf8.encode(a);
+	const y = utf8.encode(b);
+	for (let i = 0; i < Math.min(x.length, y.length); i++) if (x[i] !== y[i]) return x[i] - y[i];
+	return x.length - y.length;
+}
+
+/**
+ * A value as Postgres writes jsonb as text, so a tie between equal stamps
+ * goes the same way here as on the server: object keys shortest first (then
+ * by bytes), with a space after each ':' and ','.
+ */
+export function pgText(value: unknown): string {
+	if (Array.isArray(value)) return `[${value.map(pgText).join(", ")}]`;
+	if (value && typeof value === "object") {
+		const entries = Object.entries(value)
+			.filter(([, v]) => v !== undefined)
+			.map(([k, v]) => [k, utf8.encode(k).length, v] as const)
+			.sort(([a, al], [b, bl]) => al - bl || compareBytes(a, b));
+		return `{${entries.map(([k, , v]) => `${JSON.stringify(k)}: ${pgText(v)}`).join(", ")}}`;
+	}
+	return JSON.stringify(value ?? null);
 }
 
 /** Merges `from` into `into` (changing it). Returns whether anything changed. */

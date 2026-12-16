@@ -11,7 +11,9 @@ import {
 	mergeFields,
 	placeTasks,
 	readTasks,
+	pgText,
 	stable,
+	wins,
 	writeTasks,
 	type SyncRecord,
 } from "./replica";
@@ -367,5 +369,29 @@ describe("merging", () => {
 		expect(calendarTaskId("abc")).toBe(calendarTaskId("abc"));
 		expect(calendarTaskId("abc")).not.toBe(calendarTaskId("abd"));
 		expect(Number.isSafeInteger(calendarTaskId("x".repeat(200)))).toBe(true);
+	});
+});
+
+describe("ties between equal stamps", () => {
+	test("are broken on the text Postgres gives jsonb, so the server agrees", () => {
+		// Each written by Postgres from the same value: select v::text.
+		expect(
+			pgText({ phase: "pomodoro", breakFrom: null, endsAt: "2026-12-16T02:27:08Z", remainingMs: 60000, a: [1, 2.5, { zz: true, b: "x" }] }),
+		).toBe('{"a": [1, 2.5, {"b": "x", "zz": true}], "phase": "pomodoro", "endsAt": "2026-12-16T02:27:08Z", "breakFrom": null, "remainingMs": 60000}');
+		expect(pgText('café "quoted"\n\t')).toBe('"café \\"quoted\\"\\n\\t"');
+		expect(pgText([])).toBe("[]");
+		expect(pgText({})).toBe("{}");
+		expect(pgText(6.5)).toBe("6.5");
+		expect(pgText(-0.25)).toBe("-0.25");
+		expect(pgText({ "émoji 😀": 1, é: 2, z: 3 })).toBe('{"z": 3, "é": 2, "émoji 😀": 1}');
+	});
+
+	test("pick the winner the server picks", () => {
+		const t = ZERO_STAMP;
+		// By JSON.stringify with sorted keys, {"breakFrom":...} would decide; Postgres starts at "phase".
+		const a = { phase: "pomodoro", breakFrom: { id: 1 } };
+		const b = { phase: "shortBreak", breakFrom: null };
+		expect(wins({ v: b, t }, { v: a, t })).toBe(true);
+		expect(wins({ v: a, t }, { v: b, t })).toBe(false);
 	});
 });
