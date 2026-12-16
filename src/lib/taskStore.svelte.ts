@@ -80,6 +80,12 @@ export function saveProfile(profile: string, data: ProfileData): Promise<void> {
 	return written;
 }
 
+/** Deletes a profile's folder, once its saves under way are done (they'd make it again). */
+export async function removeProfile(profile: string): Promise<void> {
+	await writes.get(profile);
+	await invoke("profile_remove", { name: profile });
+}
+
 /**
  * The task list of the profile in use (see profile.rs): what's in it, saving
  * it, and the changes that come from outside the list itself (calendar events,
@@ -123,11 +129,20 @@ class TaskStore {
 	 * changed, or null if the profile has changed.
 	 */
 	merge(profile: string, records: SyncRecord[]): Set<string> | null {
+		return this.change(profile, (replica) => replica.merge(records));
+	}
+
+	/**
+	 * Changes the records from outside the list: what's on screen is saved
+	 * first, so it isn't lost, and shown again after, so it isn't saved over
+	 * the change. Null if `profile` isn't the one in use.
+	 */
+	change<T>(profile: string, edit: (replica: Replica) => T): T | null {
 		if (profile !== this.profile) return null;
 		if (writeTasks(this.data.replica, $state.snapshot(this.tasks))) this.onLocalChange?.();
-		const changed = this.data.replica.merge(records);
-		if (changed.has(TASK)) this.#show();
-		return changed;
+		const result = edit(this.data.replica);
+		this.#show();
+		return result;
 	}
 
 	/** Saves the profile's data as it is. */

@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { settings, type Settings } from "../appSettings.svelte";
 import { getHistory, type HistoryEntry } from "../stats";
-import { LOCAL, loadProfile, taskStore, type ProfileData } from "../taskStore.svelte";
+import { LOCAL, loadProfile, removeProfile, taskStore, type ProfileData } from "../taskStore.svelte";
 import { account, endSession, watchAccount } from "./account.svelte";
 import type { Json, Tables } from "./database.types";
 import { appendTasks, stable, type SyncRecord, type Value } from "./replica";
@@ -313,15 +313,16 @@ async function addSignedOutData(userId: string): Promise<boolean> {
 	if (local.replica.all("task").length === 0 && history.length === 0 && !local.replica.get(SETTINGS, SETTINGS)) {
 		return false;
 	}
-	if (taskStore.profile !== userId) return false;
-	const replica = taskStore.data.replica;
-	appendTasks(replica, local.replica);
-	const changed = replica.merge([...local.replica.all(SETTINGS), ...local.replica.all(TIMER)], { upload: true });
+	const changed = taskStore.change(userId, (replica) => {
+		appendTasks(replica, local.replica);
+		return replica.merge([...local.replica.all(SETTINGS), ...local.replica.all(TIMER)], { upload: true });
+	});
+	if (!changed) return false;
 	await applyDeviceState(changed);
 	if (history.length) await invoke("history_merge", { profile: userId, entries: history });
 	await taskStore.refresh();
 	await taskStore.persist();
-	await invoke("profile_remove", { name: LOCAL });
+	await removeProfile(LOCAL);
 	return true;
 }
 
