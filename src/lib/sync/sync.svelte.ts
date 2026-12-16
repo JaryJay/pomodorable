@@ -256,10 +256,8 @@ async function applyTaskRows(rows: TaskRow[]) {
 	const merged = mergeRemote($state.snapshot(taskStore.tasks), sync.synced, rows, new Set(sync.deleted));
 	// Deleted on the server already: nothing left to upload for those.
 	const deletedThere = new Set(rows.filter((r) => r.deleted_at).map((r) => r.id));
-	await taskStore.applySync(
-		{ ...sync, synced: merged.snapshot, deleted: sync.deleted.filter((id) => !deletedThere.has(id)) },
-		merged.changed ? merged.tasks : undefined,
-	);
+	const deleted = [...sync.deleted.filter((id) => !deletedThere.has(id)), ...merged.dropped];
+	await taskStore.applySync({ ...sync, synced: merged.snapshot, deleted }, merged.changed ? merged.tasks : undefined);
 }
 
 function downloadTasks() {

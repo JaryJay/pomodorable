@@ -169,15 +169,15 @@ export function afterUpload(snapshot: Snapshot, upserts: TaskRow[], deletes: num
 
 /**
  * Applies rows from the server. `deleted` are tasks deleted here whose deletion
- * is still to upload. Returns the new task list and snapshot, and whether the
- * list changed.
+ * is still to upload. Returns the new task list and snapshot, whether the list
+ * changed, and duplicates it dropped (to delete everywhere).
  */
 export function mergeRemote(
 	tasks: Task[],
 	snapshot: Snapshot,
 	rows: TaskRow[],
 	deleted: ReadonlySet<number> = new Set(),
-): { tasks: Task[]; snapshot: Snapshot; changed: boolean } {
+): { tasks: Task[]; snapshot: Snapshot; changed: boolean; dropped: number[] } {
 	const next = { ...snapshot };
 	// Each task's position here: the server's, or a new one for tasks moved or added here.
 	const positions = assignPositions(tasks.map((t) => snapshot[t.id]?.position));
@@ -232,20 +232,32 @@ export function mergeRemote(
 		.sort((a, b) => a.position - b.position || a.task.id - b.task.id)
 		.map((e) => e.task);
 
-	// Two devices can each make a task for the same calendar event: keep the older one.
-	const byEvent = new Map<string, Task>();
-	const duplicates = new Set<number>();
+	// Two devices can each make a task for the same calendar event: keep the
+	// older one (the same choice on every device), with the other's pomodoros
+	// added to it, and delete the other everywhere.
+	const kept = new Map<string, Task>();
+	const dropped: number[] = [];
 	for (const task of merged) {
 		if (!task.calendarEventId) continue;
-		const other = byEvent.get(task.calendarEventId);
-		if (!other) byEvent.set(task.calendarEventId, task);
-		else duplicates.add(Math.max(task.id, other.id));
+		const other = kept.get(task.calendarEventId);
+		if (!other) {
+			kept.set(task.calendarEventId, task);
+			continue;
+		}
+		const [older, newer] = task.id < other.id ? [task, other] : [other, task];
+		kept.set(task.calendarEventId, {
+			...older,
+			completedPomodoros: older.completedPomodoros + newer.completedPomodoros,
+		});
+		dropped.push(newer.id);
 	}
-	if (duplicates.size) {
-		merged = merged.filter((t) => !duplicates.has(t.id));
+	if (dropped.length) {
+		merged = merged
+			.filter((t) => !dropped.includes(t.id))
+			.map((t) => (t.calendarEventId ? kept.get(t.calendarEventId)! : t));
 		changed = true;
 	}
 
 	if (!changed && merged.some((t, i) => t !== tasks[i])) changed = true;
-	return { tasks: merged, snapshot: next, changed };
+	return { tasks: merged, snapshot: next, changed, dropped };
 }
