@@ -36,14 +36,18 @@ function setUser(user: User | null) {
 		: null;
 }
 
-supabase.auth
-	.getSession()
-	.then(({ data }) => setUser(data.session?.user ?? null))
-	.catch((e) => {
-		console.error(e);
-		setUser(null);
-	});
-supabase.auth.onAuthStateChange((_event, session) => setUser(session?.user ?? null));
+/** Loads the saved session and follows sign-ins and sign-outs. Returns a function that stops. */
+export function watchAccount(): () => void {
+	supabase.auth
+		.getSession()
+		.then(({ data }) => setUser(data.session?.user ?? null))
+		.catch((e) => {
+			console.error(e);
+			setUser(null);
+		});
+	const { data } = supabase.auth.onAuthStateChange((_event, session) => setUser(session?.user ?? null));
+	return () => data.subscription.unsubscribe();
+}
 
 /** Opens Google sign-in in the browser, then signs in to the account with it. */
 export async function signIn() {

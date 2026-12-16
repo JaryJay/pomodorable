@@ -1,9 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import type { RealtimeChannel } from "@supabase/supabase-js";
-import { taskStore } from "../taskStore.svelte";
 import { settings, type Settings } from "../appSettings.svelte";
-import { account } from "./account.svelte";
+import { taskStore } from "../taskStore.svelte";
+import { account, watchAccount } from "./account.svelte";
+import type { Json, Tables, TablesInsert } from "./database.types";
 import { supabase } from "./supabase";
 import { afterUpload, localChanges, mergeRemote, type TaskRow } from "./taskMerge";
 
@@ -19,6 +19,8 @@ import { afterUpload, localChanges, mergeRemote, type TaskRow } from "./taskMerg
  * - Tasks: see taskMerge.ts.
  * - Settings: all but the per-device ones (see DEVICE_SETTINGS).
  * - The timer: start/pause/skip on one device shows on all.
+ *
+ * Nothing runs until `startSync`.
  */
 
 export const syncStatus: {
@@ -40,6 +42,7 @@ const DEVICE_ID = (() => {
 /** Settings that stay on each device instead of syncing. */
 const DEVICE_SETTINGS: (keyof Settings)[] = ["startOnLaunch", "showInMenuBar", "soundVolume", "discordPresence"];
 
+// Small per-account notes kept on this device.
 const storageKey = (what: string) => `pomodorable.sync.${account.user?.id}.${what}`;
 const loadJson = <T>(what: string, fallback: T): T => {
 	try {
@@ -80,6 +83,11 @@ const succeeded = () => {
 };
 
 // --- Pomodoro history ---------------------------------------------------------
+// Only what's new each time: pomodoros finished here since the last upload, and
+// ones that reached the server since the last download (by when they reached it,
+// since an offline device uploads old pomodoros late). Both sides skip ids they
+// already have, so overlapping a little is harmless, and both cursors back off
+// a minute to allow for clocks and slow commits.
 
 interface HistoryEntry {
 	id: string;
@@ -91,32 +99,27 @@ interface HistoryEntry {
 	taskName: string | null;
 }
 
+interface HistoryCursor {
+	/** This device's clock when the last upload began: pomodoros since then aren't uploaded yet. */
+	uploadedFrom: number;
+	/** The newest `synced_at` downloaded, or null before the first download. */
+	downloadedTo: string | null;
+}
+
+const OVERLAP_MS = 60_000;
+const PAGE = 1000;
 const historyQueue = serial();
 
-/** Uploads pomodoros the server doesn't have and adds the ones this device doesn't. */
 function syncHistory() {
 	return historyQueue(async () => {
-		const remote: Record<string, unknown>[] = [];
-		for (let from = 0; ; from += 1000) {
-			const { data, error } = await supabase.from("pomodoros").select("*").range(from, from + 999);
-			if (error) throw error;
-			remote.push(...data);
-			if (data.length < 1000) break;
-		}
-		const local = await invoke<HistoryEntry[]>("get_history");
+		const cursor = loadJson<HistoryCursor>("history", { uploadedFrom: 0, downloadedTo: null });
+		const startedAt = Date.now();
 
-		const remoteIds = new Set(remote.map((r) => r.id as string));
+		const local = await invoke<HistoryEntry[]>("get_history");
 		const toUpload = local
-			.filter((e) => !remoteIds.has(e.id) && e.durationMs > 0 && e.durationMs <= 24 * 3600_000)
-			.map((e) => ({
-				id: e.id,
-				started_at: e.startedAt,
-				completed_at: e.completedAt,
-				duration_ms: e.durationMs,
-				overtime_ms: Math.min(Math.max(e.overtimeMs ?? 0, 0), e.durationMs),
-				task_id: e.taskId,
-				task_name: e.taskName,
-			}));
+			.filter((e) => Date.parse(e.completedAt) >= cursor.uploadedFrom - OVERLAP_MS)
+			.filter((e) => e.durationMs > 0 && e.durationMs <= 24 * 3600_000)
+			.map(toPomodoroRow);
 		for (let i = 0; i < toUpload.length; i += 500) {
 			const { error } = await supabase
 				.from("pomodoros")
@@ -124,18 +127,49 @@ function syncHistory() {
 			if (error) throw error;
 		}
 
-		await mergeRemotePomodoros(remote);
+		// In pages, ordered by (synced_at, id): many rows can share a synced_at.
+		let downloadedTo = cursor.downloadedTo;
+		const since = downloadedTo && new Date(Date.parse(downloadedTo) - OVERLAP_MS).toISOString();
+		let after: Tables<"pomodoros"> | undefined;
+		for (;;) {
+			let query = supabase.from("pomodoros").select("*").order("synced_at").order("id").limit(PAGE);
+			if (after) {
+				query = query.or(
+					`synced_at.gt.${after.synced_at},and(synced_at.eq.${after.synced_at},id.gt.${after.id})`,
+				);
+			} else if (since) {
+				query = query.gte("synced_at", since);
+			}
+			const { data, error } = await query;
+			if (error) throw error;
+			await mergeRemotePomodoros(data);
+			after = data.at(-1) ?? after;
+			if (data.length < PAGE) break;
+		}
+		if (after) downloadedTo = after.synced_at;
+
+		saveJson("history", { uploadedFrom: startedAt, downloadedTo } satisfies HistoryCursor);
 	});
 }
 
-function mergeRemotePomodoros(rows: Record<string, unknown>[]) {
-	const entries = rows.map((r) => ({
+const toPomodoroRow = (e: HistoryEntry): TablesInsert<"pomodoros"> => ({
+	id: e.id,
+	started_at: e.startedAt,
+	completed_at: e.completedAt,
+	duration_ms: e.durationMs,
+	overtime_ms: Math.min(Math.max(e.overtimeMs ?? 0, 0), e.durationMs),
+	task_id: e.taskId,
+	task_name: e.taskName,
+});
+
+function mergeRemotePomodoros(rows: Tables<"pomodoros">[]) {
+	const entries: HistoryEntry[] = rows.map((r) => ({
 		id: r.id,
 		startedAt: r.started_at,
 		completedAt: r.completed_at,
-		durationMs: Number(r.duration_ms),
-		overtimeMs: Number(r.overtime_ms),
-		taskId: r.task_id === null ? null : Number(r.task_id),
+		durationMs: r.duration_ms,
+		overtimeMs: r.overtime_ms,
+		taskId: r.task_id,
 		taskName: r.task_name,
 	}));
 	return entries.length ? invoke("history_merge", { entries }) : Promise.resolve();
@@ -143,44 +177,36 @@ function mergeRemotePomodoros(rows: Record<string, unknown>[]) {
 
 // --- Purchases ----------------------------------------------------------------
 
-interface Purchase {
-	itemId: string;
-	price: number;
-	purchasedAt: string;
-}
-
 const purchaseQueue = serial();
+
+/** Postgres's code for an exception raised on purpose (buy_item's refusals). */
+const REFUSED = "P0001";
 
 /**
  * Makes this device own what the account owns. Things bought on this device
- * before signing in are bought for the account first (if the coins allow).
+ * before signing in are bought for the account first, if the coins allow.
  */
 function syncPurchases(carryOverLocal = false) {
 	return purchaseQueue(async () => {
 		if (carryOverLocal) {
-			const { data } = await supabase.from("purchases").select("item_id");
-			const owned = new Set((data ?? []).map((r) => r.item_id as string));
-			for (const p of await invoke<Purchase[]>("get_purchases")) {
+			const { data, error } = await supabase.from("purchases").select("item_id");
+			if (error) throw error;
+			const owned = new Set(data.map((r) => r.item_id));
+			for (const p of await invoke<{ itemId: string }[]>("get_purchases")) {
 				if (owned.has(p.itemId)) continue;
 				const { error } = await supabase.rpc("buy_item", { item: p.itemId });
-				if (error) console.warn(`Couldn't carry over ${p.itemId}:`, error.message);
+				// Refused (too few coins): it stays unowned. Anything else is tried
+				// again later, before the local purchases are replaced below.
+				if (error?.code === REFUSED) console.warn(`Couldn't carry over ${p.itemId}:`, error.message);
+				else if (error) throw error;
 			}
 		}
 		const { data, error } = await supabase.from("purchases").select("item_id, price, purchased_at");
 		if (error) throw error;
-		const purchases: Purchase[] = data.map((r) => ({
-			itemId: r.item_id,
-			price: r.price,
-			purchasedAt: r.purchased_at,
-		}));
+		const purchases = data.map((r) => ({ itemId: r.item_id, price: r.price, purchasedAt: r.purchased_at }));
 		await invoke("set_purchases", { purchases });
-		onWalletChanged?.();
 	});
 }
-
-let onWalletChanged: (() => void) | undefined;
-/** Lets rewards refresh its wallet after purchases sync (it imports this module). */
-export const setWalletListener = (fn: () => void) => (onWalletChanged = fn);
 
 /** Buys an item for the account. Throws a readable message if it can't. */
 export async function buyForAccount(itemId: string) {
@@ -194,14 +220,6 @@ export async function buyForAccount(itemId: string) {
 // tasks, so this only works out what to send and what to apply.
 
 const taskQueue = serial();
-let taskUploadTimer: ReturnType<typeof setTimeout> | undefined;
-
-// Upload shortly after each local change (coalesced).
-taskStore.onLocalChange = () => {
-	if (!account.user) return;
-	clearTimeout(taskUploadTimer);
-	taskUploadTimer = setTimeout(() => uploadTasks().catch(failed), 400);
-};
 
 /** Waits for the tasks to load and ties their sync state to the account. False when signed out. */
 async function tasksForAccount(): Promise<boolean> {
@@ -248,7 +266,7 @@ async function applyTaskRows(rows: TaskRow[]) {
 	const sync = taskStore.sync;
 	const merged = mergeRemote($state.snapshot(taskStore.tasks), sync.synced, rows, new Set(sync.deleted));
 	// Deleted on the server already: nothing left to upload for those.
-	const deletedThere = new Set(rows.filter((r) => r.deleted_at).map((r) => Number(r.id)));
+	const deletedThere = new Set(rows.filter((r) => r.deleted_at).map((r) => r.id));
 	await taskStore.applySync(
 		{ ...sync, synced: merged.snapshot, deleted: sync.deleted.filter((id) => !deletedThere.has(id)) },
 		merged.changed ? merged.tasks : undefined,
@@ -260,38 +278,41 @@ function downloadTasks() {
 		if (!(await tasksForAccount())) return;
 		const { data, error } = await supabase.from("tasks").select("*");
 		if (error) throw error;
-		await applyTaskRows(data as TaskRow[]);
+		await applyTaskRows(data);
 	}).then(() => uploadTasks());
 }
 
 // --- Settings -------------------------------------------------------------------
 
 const settingsQueue = serial();
-/** The synced settings as last uploaded or applied, to spot local changes. */
-let lastSettings: string | null = null;
+/**
+ * The synced settings as the server has them (as `stable` JSON), to spot local
+ * changes; null when it has none. Unknown (undefined) until the first download
+ * after signing in: nothing is uploaded before then.
+ */
+let settingsOnServer: string | null | undefined;
 
-function sharedSettings(): Partial<Settings> {
-	const shared: Record<string, unknown> = { ...$state.snapshot(settings) };
+function withoutDeviceSettings(data: Partial<Settings>): Partial<Settings> {
+	const shared = { ...data };
 	for (const key of DEVICE_SETTINGS) delete shared[key];
-	return shared as Partial<Settings>;
+	return shared;
 }
+const sharedSettings = () => withoutDeviceSettings($state.snapshot(settings));
 
 function applySettings(data: Partial<Settings>) {
-	const incoming = { ...data };
-	for (const key of DEVICE_SETTINGS) delete incoming[key];
-	lastSettings = stable({ ...sharedSettings(), ...incoming });
-	Object.assign(settings, incoming);
+	Object.assign(settings, withoutDeviceSettings(data));
+	settingsOnServer = stable(sharedSettings());
 }
 
 function uploadSettings() {
 	return settingsQueue(async () => {
-		if (!account.user) return;
+		if (!account.user || settingsOnServer === undefined) return;
 		const data = sharedSettings();
 		const key = stable(data);
-		if (key === lastSettings) return;
-		const { error } = await supabase.from("settings").upsert({ data }, { onConflict: "user_id" });
+		if (key === settingsOnServer) return;
+		const { error } = await supabase.from("settings").upsert({ data: data as NonNullable<Json> }, { onConflict: "user_id" });
 		if (error) throw error;
-		lastSettings = key;
+		settingsOnServer = key;
 		saveJson("settingsPending", false);
 		succeeded();
 	});
@@ -302,51 +323,42 @@ function downloadSettings() {
 	return settingsQueue(async () => {
 		const { data, error } = await supabase.from("settings").select("data").maybeSingle();
 		if (error) throw error;
-		if (data && !loadJson("settingsPending", false)) applySettings(data.data);
+		const remote = data?.data as Partial<Settings> | undefined;
+		if (remote && !loadJson("settingsPending", false)) applySettings(remote);
+		else settingsOnServer = remote ? stable(withoutDeviceSettings(remote)) : null;
 	}).then(() => uploadSettings());
 }
-
-// Upload settings shortly after they change.
-let settingsTimer: ReturnType<typeof setTimeout> | undefined;
-const stopSettingsEffect = $effect.root(() => {
-	$effect(() => {
-		const key = stable(sharedSettings());
-		if (!account.user || lastSettings === null || key === lastSettings) return;
-		saveJson("settingsPending", true);
-		clearTimeout(settingsTimer);
-		settingsTimer = setTimeout(() => uploadSettings().catch(failed), 800);
-	});
-});
 
 // --- Timer ----------------------------------------------------------------------
 
 const timerQueue = serial();
-/** The synced timer as last uploaded or applied, to spot local changes. */
-let lastTimer: string | null = null;
+/**
+ * The timer as the server has it (as `stable` JSON), to spot local changes;
+ * null when it has none. Unknown (undefined) until the first download after
+ * signing in: nothing is uploaded before then.
+ */
+let timerOnServer: string | null | undefined;
 
-async function uploadTimerIfChanged() {
+function uploadTimerIfChanged() {
 	return timerQueue(async () => {
-		if (!account.user || lastTimer === null) return;
-		const data = await invoke<unknown>("timer_get_synced");
+		if (!account.user || timerOnServer === undefined) return;
+		const data = await invoke<NonNullable<Json>>("timer_get_synced");
 		const key = stable(data);
-		if (key === lastTimer) return;
-		lastTimer = key;
+		if (key === timerOnServer) return;
 		saveJson("timerChangedAt", Date.now());
 		const { error } = await supabase
 			.from("timer_state")
 			.upsert({ data, device_id: DEVICE_ID }, { onConflict: "user_id" });
-		if (error) {
-			lastTimer = null; // try again on the next sync
-			throw error;
-		}
+		if (error) throw error;
+		timerOnServer = key;
 		succeeded();
 	});
 }
 
-async function applyTimer(data: unknown) {
-	lastTimer = stable(data);
+async function applyTimer(data: Json) {
 	await invoke("timer_apply_synced", { synced: data });
-	lastTimer = stable(await invoke("timer_get_synced"));
+	// The timer as it is now, which is what the server has.
+	timerOnServer = stable(await invoke<Json>("timer_get_synced"));
 }
 
 /** On sign-in: whichever timer changed last wins. */
@@ -355,23 +367,10 @@ function downloadTimer() {
 		const { data, error } = await supabase.from("timer_state").select("data, updated_at").maybeSingle();
 		if (error) throw error;
 		const localChangedAt = loadJson<number>("timerChangedAt", 0);
-		if (data && Date.parse(data.updated_at) > localChangedAt) {
-			await applyTimer(data.data);
-		} else {
-			lastTimer = ""; // differs from anything: uploads ours next
-		}
+		if (data && Date.parse(data.updated_at) > localChangedAt) await applyTimer(data.data);
+		else timerOnServer = data ? stable(data.data) : null;
 	}).then(() => uploadTimerIfChanged());
 }
-
-const stopTimerListener = listen("timer-state", () => {
-	uploadTimerIfChanged().catch(failed);
-});
-stopTimerListener.catch(console.error);
-
-// --- Starting and stopping ------------------------------------------------------
-
-let channel: RealtimeChannel | null = null;
-let syncedUserId: string | null = null;
 
 // --- Retrying ------------------------------------------------------------------
 // Anything that fails is retried by syncing everything again, waiting twice as
@@ -381,6 +380,7 @@ let syncedUserId: string | null = null;
 const RETRY_FIRST_MS = 2_000;
 const RETRY_MAX_MS = 5 * 60_000;
 let retryTimer: ReturnType<typeof setTimeout> | undefined;
+let failuresInARow = 0;
 /** Whether the sync being retried is the first since signing in (see syncAll). */
 let retryFirstTime = false;
 
@@ -389,7 +389,6 @@ export function nextRetryDelay(failuresInARow: number, random = Math.random()): 
 	const base = Math.min(RETRY_FIRST_MS * 2 ** failuresInARow, RETRY_MAX_MS);
 	return Math.round(base * (0.8 + 0.4 * random));
 }
-let failuresInARow = 0;
 
 function scheduleRetry() {
 	if (retryTimer !== undefined || !account.user) return; // one retry pending at a time
@@ -407,6 +406,8 @@ function stopRetrying() {
 	retryFirstTime = false;
 }
 
+// --- Running --------------------------------------------------------------------
+
 /** Everything, both ways. `firstTime` is the first sync after signing in here. */
 async function syncAll(firstTime = false) {
 	syncStatus.state = "syncing";
@@ -421,83 +422,121 @@ async function syncAll(firstTime = false) {
 	}
 }
 
-function subscribe(userId: string) {
+/** Other devices' changes, as they happen. Returns a function that unsubscribes. */
+function subscribe(userId: string): () => void {
 	const filter = `user_id=eq.${userId}`;
-	channel = supabase
+	const channel = supabase
 		.channel(`user:${userId}`)
 		.on("postgres_changes", { event: "*", schema: "public", table: "tasks", filter }, (payload) => {
-			if (payload.new && "id" in payload.new) taskQueue(() => applyTaskRows([payload.new as TaskRow])).catch(failed);
+			if ("id" in payload.new) taskQueue(() => applyTaskRows([payload.new as TaskRow])).catch(failed);
 		})
 		.on("postgres_changes", { event: "INSERT", schema: "public", table: "pomodoros", filter }, (payload) => {
-			mergeRemotePomodoros([payload.new]).catch(failed);
+			mergeRemotePomodoros([payload.new as Tables<"pomodoros">]).catch(failed);
 		})
 		.on("postgres_changes", { event: "*", schema: "public", table: "purchases", filter }, () => {
 			syncPurchases().catch(failed);
 		})
 		.on("postgres_changes", { event: "*", schema: "public", table: "settings", filter }, (payload) => {
-			const data = (payload.new as { data?: Partial<Settings> }).data;
+			const row = payload.new as Partial<Tables<"settings">>;
+			const data = row.data as Partial<Settings> | undefined;
 			if (data) settingsQueue(async () => applySettings(data)).catch(failed);
 		})
 		.on("postgres_changes", { event: "*", schema: "public", table: "timer_state", filter }, (payload) => {
-			const row = payload.new as { data?: unknown; device_id?: string };
-			if (row.data && row.device_id !== DEVICE_ID) timerQueue(() => applyTimer(row.data)).catch(failed);
+			const row = payload.new as Partial<Tables<"timer_state">>;
+			const data = row.data;
+			if (data && row.device_id !== DEVICE_ID) timerQueue(() => applyTimer(data)).catch(failed);
 		})
 		.subscribe((status) => {
 			// After a dropped connection, catch up on anything missed.
 			if (status === "SUBSCRIBED" && syncStatus.state === "offline") syncAll().catch(failed);
 			if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") syncStatus.state = "offline";
 		});
+	return () => void supabase.removeChannel(channel);
 }
 
-const stopAccountEffect = $effect.root(() => {
-	$effect(() => {
-		const userId = account.user?.id ?? null;
-		if (userId === syncedUserId) return;
-		syncedUserId = userId;
-		lastSettings = null;
-		lastTimer = null;
+/** Starts syncing for whoever is signed in, now and later. Returns a function that stops it all. */
+export function startSync(): () => void {
+	forgetOldRecords();
+	let stopped = false;
+	const stops: (() => void)[] = [watchAccount()];
+	const listening = (unlisten: Promise<() => void>) =>
+		unlisten.then((stop) => (stopped ? stop() : stops.push(stop)), console.error);
+	let unsubscribe: (() => void) | null = null;
+	let taskUploadTimer: ReturnType<typeof setTimeout> | undefined;
+
+	stops.push(
+		$effect.root(() => {
+			// For each account signed in: subscribe, and sync everything once.
+			let syncedUserId: string | null = null;
+			$effect(() => {
+				const userId = account.user?.id ?? null;
+				if (userId === syncedUserId) return;
+				syncedUserId = userId;
+				settingsOnServer = undefined;
+				timerOnServer = undefined;
+				stopRetrying();
+				unsubscribe?.();
+				unsubscribe = null;
+				if (!userId) {
+					syncStatus.state = "off";
+					return;
+				}
+				const firstTime = !localStorage.getItem(storageKey("signedInBefore"));
+				localStorage.setItem(storageKey("signedInBefore"), "1");
+				unsubscribe = subscribe(userId);
+				syncAll(firstTime);
+			});
+
+			// Settings go up shortly after they change.
+			let settingsTimer: ReturnType<typeof setTimeout> | undefined;
+			$effect(() => {
+				const key = stable(sharedSettings());
+				if (!account.user || settingsOnServer === undefined || key === settingsOnServer) return;
+				saveJson("settingsPending", true);
+				clearTimeout(settingsTimer);
+				settingsTimer = setTimeout(() => uploadSettings().catch(failed), 800);
+			});
+			return () => clearTimeout(settingsTimer);
+		}),
+	);
+
+	// Tasks go up shortly after each change here (coalesced).
+	taskStore.onLocalChange = () => {
+		if (!account.user) return;
+		clearTimeout(taskUploadTimer);
+		taskUploadTimer = setTimeout(() => uploadTasks().catch(failed), 400);
+	};
+
+	// The timer, and pomodoros finished here, go up right away.
+	listening(listen("timer-state", () => uploadTimerIfChanged().catch(failed)));
+	listening(listen("pomodoro-completed", () => account.user && syncHistory().catch(failed)));
+
+	// Back online, retry now rather than waiting out the backoff.
+	const onOnline = () => {
+		if (!account.user) return;
+		const firstTime = retryFirstTime;
 		stopRetrying();
-		if (channel) {
-			supabase.removeChannel(channel);
-			channel = null;
-		}
-		if (!userId) {
-			syncStatus.state = "off";
-			return;
-		}
-		const firstTime = !localStorage.getItem(storageKey("signedInBefore"));
-		localStorage.setItem(storageKey("signedInBefore"), "1");
-		subscribe(userId);
 		syncAll(firstTime);
-	});
-});
+	};
+	window.addEventListener("online", onOnline);
 
-// Pomodoros finished here go up right away. Back online, retry now rather
-// than waiting out the backoff.
-const stopPomodoroListener = listen("pomodoro-completed", () => {
-	if (account.user) syncHistory().catch(failed);
-});
-stopPomodoroListener.catch(console.error);
-window.addEventListener("online", onOnline);
-function onOnline() {
-	if (!account.user) return;
-	const firstTime = retryFirstTime;
-	stopRetrying();
-	syncAll(firstTime);
+	return () => {
+		stopped = true;
+		stops.forEach((stop) => stop());
+		unsubscribe?.();
+		stopRetrying();
+		clearTimeout(taskUploadTimer);
+		taskStore.onLocalChange = null;
+		window.removeEventListener("online", onOnline);
+		syncStatus.state = "off";
+	};
 }
 
-// In development, Vite can swap this module for a new copy without reloading
-// the page. Shut this copy down so two of them don't sync side by side.
-import.meta.hot?.dispose(() => {
-	stopRetrying();
-	clearTimeout(taskUploadTimer);
-	clearTimeout(settingsTimer);
-	if (channel) supabase.removeChannel(channel);
-	channel = null;
-	taskStore.onLocalChange = null;
-	stopTimerListener.then((stop) => stop());
-	stopPomodoroListener.then((stop) => stop());
-	window.removeEventListener("online", onOnline);
-	stopSettingsEffect();
-	stopAccountEffect();
-});
+/** Removes what older versions kept in localStorage for task sync (it's in the tasks file now). */
+function forgetOldRecords() {
+	for (const key of Object.keys(localStorage)) {
+		if (key === "pomodorable.sync.pendingDeletes" || /^pomodorable\.sync\.[^.]+\.tasks$/.test(key)) {
+			localStorage.removeItem(key);
+		}
+	}
+}

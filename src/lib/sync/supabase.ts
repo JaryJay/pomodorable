@@ -1,4 +1,5 @@
 import { createClient } from "@supabase/supabase-js";
+import type { Database } from "./database.types";
 
 /**
  * The Pomodorable accounts backend. The publishable key is meant to ship in
@@ -8,7 +9,7 @@ import { createClient } from "@supabase/supabase-js";
 const SUPABASE_URL = "https://xkswgarbyjasresfkpcx.supabase.co";
 const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_tXIXcgyXTkUPR1lPiNBa0w_PRyItoPV";
 
-export const supabase = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
+export const supabase = createClient<Database>(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
 	auth: {
 		// Keep the session in the webview's storage and refresh it in the background.
 		persistSession: true,

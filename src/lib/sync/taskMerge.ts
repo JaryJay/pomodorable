@@ -1,4 +1,5 @@
 import type { Task } from "../tasks";
+import type { Tables } from "./database.types";
 
 /**
  * How tasks sync, as plain functions (the engine in sync.svelte.ts does the I/O).
@@ -21,21 +22,10 @@ import type { Task } from "../tasks";
  * instead of deleting them everywhere.
  */
 
-/** A task as stored in the `tasks` table. */
-export interface TaskRow {
-	id: number;
-	name: string;
-	description: string;
-	estimated_pomodoros: number | null;
-	completed_pomodoros: number;
-	done: boolean;
-	position: number;
-	calendar_event_id: string | null;
-	calendar_event_name: string | null;
-	calendar_event_url: string | null;
+/** A task as stored in the `tasks` table, less what the server fills in. */
+export type TaskRow = Omit<Tables<"tasks">, "user_id" | "updated_at" | "deleted_at"> & {
 	deleted_at?: string | null;
-	updated_at?: string;
-}
+};
 
 /** Task id -> the row as the server last had it: content (see `rowKey`) and position. */
 export type Snapshot = Record<string, { content: string; position: number }>;
